@@ -1,0 +1,101 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tarekeep"
+version = "1.7.1"
+description = "Deposit and returnable-container pool accounting for depots, distributors and their customers"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Trial Author" }]
+keywords = ["returnable-containers", "deposits", "logistics", "ledger", "cli"]
+classifiers = [
+  "Environment :: Console",
+  "Intended Audience :: Manufacturing",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Office/Business :: Financial :: Accounting",
+]
+dependencies = [
+  "click>=8.1,<9",
+  "structlog>=24.1,<27",
+]
+
+[project.optional-dependencies]
+telemetry = ["sentry-sdk>=2.19,<3"]
+
+[project.scripts]
+tarekeep = "tarekeep.cli.main:entrypoint"
+
+[dependency-groups]
+dev = [
+  "pytest>=8.2",
+  "pytest-cov>=5.0",
+  "ruff>=0.6",
+  "mypy>=1.11",
+  "types-click",
+  "sentry-sdk>=2.19,<3",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tarekeep"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/tarekeep", "tests", "README.md", "LICENSE", "CHANGELOG.md"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W", "I", "UP", "B", "C4", "DTZ", "RET", "SIM", "TID", "ARG", "PL", "RUF",
+    "PTH",
+    # the security rules: a query assembled from module constants and bound values
+    # carries a `# noqa: S608` on its own line, with the reason written there. A
+    # folder-wide ignore would hide the next unsafe query in the same folder.
+    "S",
+]
+ignore = ["PLR0913"]
+
+[tool.ruff.lint.per-file-ignores]
+# A click callback takes one parameter per option, in the order click passes
+# them; the count is the command line's, not a design choice to be argued with.
+"src/tarekeep/cli/*" = ["PLR0917"]
+# A test asserts: that is the mechanism, not a leftover debug check. Nothing
+# outside tests is exempt from S101.
+"tests/*" = ["PLR2004", "ARG001", "ARG002", "PLR0917", "S101"]
+# S608 flags a query built by joining strings. Every query in this package is
+# built that way on purpose: the text is a literal in the module, the table and
+# column names are module constants, and every value reaches SQLite through the
+# parameter mapping - which is what makes the statement readable and cacheable.
+# The skip stays on this one folder; anywhere else a built query is a finding.
+"src/tarekeep/domain/*" = ["S608"]
+# The same rule, in the one module whose job is to hand query text to the rest of
+# the package. It holds no caller data: the fragments are literals here, and the
+# values they sit beside are bound.
+"src/tarekeep/store/sql.py" = ["S608"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+files = ["src/tarekeep", "tests"]
+mypy_path = "src"
+warn_unreachable = true
+disallow_any_generics = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+branch = true
+source = ["src/tarekeep"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false

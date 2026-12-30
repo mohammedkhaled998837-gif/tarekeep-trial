@@ -1,0 +1,21 @@
+# The image runs one command against one ledger file. Compose is here so a
+# contributor or an operator can run that command without remembering the mount.
+#
+#   docker compose run --rm tarekeep db status
+#   docker compose run --rm tarekeep reports exposure
+#
+# The ledger lives in the named volume, so it survives the container.
+services:
+  tarekeep:
+    build: .
+    image: tarekeep:local
+    environment:
+      TAREKEEP_DB: /data/tarekeep.sqlite
+      TAREKEEP_LOG_LEVEL: warning
+    volumes:
+      - ledger:/data
+    # Override with `docker compose run --rm tarekeep <command>`.
+    command: ["db", "status"]
+
+volumes:
+  ledger:

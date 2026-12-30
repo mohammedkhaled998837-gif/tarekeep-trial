@@ -1,0 +1,332 @@
+"""Bulk import of master data from rows read out of a file.
+
+Rows arrive already parsed; this module decides what is valid and what is not.
+Each row is its own savepoint inside the caller's transaction, so one bad row
+leaves the good ones in place and the run reports exactly which rows failed and
+why. Nothing is guessed: a missing column, an unknown role or a duplicate code
+is a row error, not a silent skip.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import date
+
+from tarekeep.clock import Clock, parse_iso_date
+from tarekeep.domain import counts, movements
+from tarekeep.domain.container_types import create_type
+from tarekeep.domain.containers import register
+from tarekeep.domain.parties import create_party
+from tarekeep.errors import InputError, TarekeepError
+from tarekeep.money import parse_cents
+from tarekeep.spec.enums import PartyRole, Tracking, parse_choice
+from tarekeep.spec.models import Actor
+
+PARTY_COLUMNS = ("code", "name")
+TYPE_COLUMNS = ("code", "name", "tracking", "deposit")
+CONTAINER_COLUMNS = ("serial", "type")
+
+
+@dataclass(frozen=True)
+class RowError:
+    """One row that could not be imported, and why."""
+
+    line: int
+    code: str
+    message: str
+
+    def payload(self) -> dict[str, object]:
+        return {"line": self.line, "code": self.code, "message": self.message}
+
+
+@dataclass(frozen=True)
+class ImportOutcome:
+    """What an import did, row by row."""
+
+    rows: int
+    created: int
+    errors: tuple[RowError, ...]
+
+    @property
+    def failed(self) -> int:
+        """How many rows were refused."""
+        return len(self.errors)
+
+    def payload(self) -> dict[str, object]:
+        return {
+            "rows": self.rows,
+            "created": self.created,
+            "failed": self.failed,
+            "errors": [error.payload() for error in self.errors],
+        }
+
+
+def require_columns(headers: Iterable[str], required: tuple[str, ...], *, kind: str) -> None:
+    """Refuse a file that is missing a column the import needs."""
+    present = {header.strip().lower() for header in headers}
+    missing = [column for column in required if column not in present]
+    if missing:
+        raise InputError(
+            f"the {kind} file is missing these columns: {', '.join(missing)}",
+            code="import.missing_columns",
+            kind=kind,
+            missing=missing,
+        )
+
+
+def _run_rows(
+    connection: sqlite3.Connection,
+    rows: Iterable[Mapping[str, str]],
+    handler: Callable[[int, Mapping[str, str]], None],
+) -> ImportOutcome:
+    """Run one handler per row, each in its own savepoint.
+
+    Every importer needs the same three things: a line number to blame, a
+    savepoint so a refused row leaves the accepted ones in place, and a count of
+    both. Keeping that in one place is what makes "line 4 was refused" mean the
+    same thing in every import.
+    """
+    created = 0
+    errors: list[RowError] = []
+    total = 0
+    for line, row in enumerate(rows, start=2):
+        total += 1
+        connection.execute("SAVEPOINT import_row")
+        try:
+            handler(line, row)
+        except TarekeepError as error:
+            connection.execute("ROLLBACK TO SAVEPOINT import_row")
+            errors.append(RowError(line=line, code=error.code, message=error.message))
+        else:
+            created += 1
+        finally:
+            connection.execute("RELEASE SAVEPOINT import_row")
+    return ImportOutcome(rows=total, created=created, errors=tuple(errors))
+
+
+def parties(
+    connection: sqlite3.Connection,
+    clock: Clock,
+    *,
+    actor: Actor,
+    rows: Iterable[Mapping[str, str]],
+) -> ImportOutcome:
+    """Import parties from ``code,name,role`` rows."""
+
+    def handler(_line: int, row: Mapping[str, str]) -> None:
+        create_party(
+            connection,
+            clock,
+            actor=actor,
+            code=_value(row, "code"),
+            name=_value(row, "name"),
+            role=_role(row),
+        )
+
+    return _run_rows(connection, rows, handler)
+
+
+def container_types(
+    connection: sqlite3.Connection,
+    clock: Clock,
+    *,
+    actor: Actor,
+    rows: Iterable[Mapping[str, str]],
+    effective_from: date,
+) -> ImportOutcome:
+    """Import container types from ``code,name,tracking,deposit`` rows."""
+
+    def handler(_line: int, row: Mapping[str, str]) -> None:
+        create_type(
+            connection,
+            clock,
+            actor=actor,
+            code=_value(row, "code"),
+            name=_value(row, "name"),
+            tracking=parse_choice(Tracking, _value(row, "tracking"), field="tracking"),
+            deposit_cents=parse_cents(_value(row, "deposit"), field="deposit"),
+            effective_from=effective_from,
+        )
+
+    return _run_rows(connection, rows, handler)
+
+
+def _value(row: Mapping[str, str], column: str) -> str:
+    """A required cell, refusing one that is absent or blank."""
+    raw = row.get(column)
+    if raw is None or not raw.strip():
+        raise InputError(
+            f"the {column} column is empty on this row",
+            code="import.blank_cell",
+            column=column,
+        )
+    return raw
+
+
+def _role(row: Mapping[str, str]) -> PartyRole:
+    """The role cell, defaulting to customer when the column is absent."""
+    raw = row.get("role")
+    if raw is None or not raw.strip():
+        return PartyRole.CUSTOMER
+    return parse_choice(PartyRole, raw, field="role")
+
+
+def containers(
+    connection: sqlite3.Connection,
+    clock: Clock,
+    *,
+    actor: Actor,
+    rows: Iterable[Mapping[str, str]],
+    acquired_on: date,
+) -> ImportOutcome:
+    """Import serial-tracked containers from ``serial,type[,acquired]`` rows.
+
+    A row's own acquisition date wins over the run's default, so a file that
+    carries history is imported as history rather than flattened onto one day.
+    """
+
+    def handler(_line: int, row: Mapping[str, str]) -> None:
+        register(
+            connection,
+            clock,
+            actor=actor,
+            serial=_value(row, "serial"),
+            type_reference=_value(row, "type"),
+            acquired_on=_row_date(row, default=acquired_on),
+        )
+
+    return _run_rows(connection, rows, handler)
+
+
+def _row_date(row: Mapping[str, str], *, default: date) -> date:
+    """The date a row carries, falling back to the run's default."""
+    raw = row.get("acquired")
+    if raw is None or not raw.strip():
+        return default
+    return parse_iso_date(raw, field="acquired")
+
+
+MOVEMENT_COLUMNS = ("occurred_on", "kind", "type", "quantity", "party")
+MOVEMENT_KINDS = {"intake": "intake", "issue": "issue", "return": "return"}
+
+
+def movements_from_rows(
+    connection: sqlite3.Connection,
+    clock: Clock,
+    *,
+    actor: Actor,
+    rows: Iterable[Mapping[str, str]],
+) -> ImportOutcome:
+    """Import the movement history from ``occurred_on,kind,type,quantity,party`` rows.
+
+    This is how a depot leaves a spreadsheet behind: the opening months go in as
+    movements, dated as they happened, so statements and ageing start from the
+    real history rather than from today. Only the three kinds a spreadsheet
+    records are accepted; a loss or a transfer is a decision someone made, not a
+    line to copy.
+    """
+
+    def handler(_line: int, row: Mapping[str, str]) -> None:
+        _import_movement(connection, clock, actor=actor, row=row)
+
+    return _run_rows(connection, rows, handler)
+
+
+def _import_movement(
+    connection: sqlite3.Connection,
+    clock: Clock,
+    *,
+    actor: Actor,
+    row: Mapping[str, str],
+) -> None:
+    """Turn one row into the movement it describes."""
+    kind = _value(row, "kind").strip().lower()
+    if kind not in MOVEMENT_KINDS:
+        raise InputError(
+            f"a movement import accepts intake, issue or return, not {kind!r}",
+            code="import.unknown_kind",
+            kind=kind,
+        )
+    type_reference = _value(row, "type")
+    occurred_on = parse_iso_date(_value(row, "occurred_on"), field="occurred_on")
+    party = (row.get("party") or "").strip()
+    serials = tuple(part.strip() for part in (row.get("serials") or "").split(";") if part.strip())
+    quantity = int(_value(row, "quantity")) if (row.get("quantity") or "").strip() else None
+    if kind == "intake":
+        if party:
+            raise InputError(
+                "an intake lands on the operator's own site, so it takes no party",
+                code="import.unexpected_party",
+                party=party,
+            )
+        movements.intake(
+            connection,
+            clock,
+            actor=actor,
+            type_reference=type_reference,
+            occurred_on=occurred_on,
+            quantity=quantity or 0,
+            reference=(row.get("reference") or None),
+        )
+        return
+    if not party:
+        raise InputError(
+            f"a {kind} needs the party it is with",
+            code="import.missing_party",
+            kind=kind,
+        )
+    action = movements.issue if kind == "issue" else movements.give_back
+    action(
+        connection,
+        clock,
+        actor=actor,
+        type_reference=type_reference,
+        party_reference=party,
+        occurred_on=occurred_on,
+        serials=serials,
+        quantity=quantity,
+        reference=(row.get("reference") or None),
+    )
+
+
+COUNT_COLUMNS = ("type", "counted")
+
+
+def count_rows(
+    connection: sqlite3.Connection,
+    *,
+    actor: Actor,
+    session_id: str,
+    rows: Iterable[Mapping[str, str]],
+) -> ImportOutcome:
+    """Fill a count session from ``type,counted`` rows.
+
+    A count sheet is filled in on paper and typed back in one go, so the import
+    is one row per type. A row the session does not cover is refused with its line
+    number rather than silently ignored: a count that quietly drops a type is
+    worse than one that says which line it could not use.
+    """
+
+    seen: set[str] = set()
+
+    def handler(line: int, row: Mapping[str, str]) -> None:
+        reference = _value(row, "type")
+        if reference.strip().upper() in seen:
+            raise InputError(
+                f"line {line}: {reference} is already counted on an earlier line of this file",
+                code="count.duplicate_type",
+                line=line,
+                type=reference,
+            )
+        seen.add(reference.strip().upper())
+        counts.record(
+            connection,
+            actor=actor,
+            session_id=session_id,
+            type_reference=reference,
+            counted=int(_value(row, "counted")),
+        )
+
+    return _run_rows(connection, rows, handler)

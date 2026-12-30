@@ -1,0 +1,44 @@
+.env
+.env.*
+!.env.example
+*.log
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+dist/
+build/
+*.egg-info/
+.venv/
+venv/
+node_modules/
+.DS_Store
+*.swp
+*.swo
+*~
+\#*\#
+.#*
+STATE.md
+TODO.md
+PLAN.md
+NOTES.md
+SCRATCH.md
+JOURNAL.md
+PROGRESS.md
+*.sqlite
+*.sqlite3
+*.db
+*.bak
+
+# Ledger files. A database is the customer's data, never the repository's.
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+# A path built from a Python object repr: the name of a bug, never a file to keep.
+<*object at 0x*>
