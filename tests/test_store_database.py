@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 
@@ -14,7 +15,8 @@ from tarekeep.store.database import FILE_MODE
 
 
 def test_database_file_is_private(database: Database) -> None:
-    assert database.path.stat().st_mode & 0o777 == FILE_MODE
+    if os.name != "nt":  # Windows keeps access in lists, not in mode bits
+        assert database.path.stat().st_mode & 0o777 == FILE_MODE
 
 
 def test_open_refuses_an_unusable_path(tmp_path: Path, clock: FixedClock) -> None:

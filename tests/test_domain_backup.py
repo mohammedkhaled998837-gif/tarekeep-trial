@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import date
 from pathlib import Path
 
@@ -68,7 +69,8 @@ def test_backup_writes_a_verified_private_copy(database: Database, tmp_path: Pat
     assert info.integrity == "ok"
     assert info.schema_version == MIGRATIONS[-1].version
     assert info.size_bytes > 0
-    assert destination.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":  # Windows keeps access in lists, not in mode bits
+        assert destination.stat().st_mode & 0o777 == 0o600
 
 
 def test_backup_refuses_to_overwrite(database: Database, tmp_path: Path) -> None:
@@ -101,7 +103,8 @@ def test_a_restored_copy_holds_the_same_rows(
     restored_path = tmp_path / "tuesday.sqlite"
     info = backup.restore(source, destination=restored_path)
     assert info.integrity == "ok"
-    assert restored_path.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":  # Windows keeps access in lists, not in mode bits
+        assert restored_path.stat().st_mode & 0o777 == 0o600
     restored = Database.open(restored_path, clock)
     try:
         rows = restored.connection.execute("SELECT count(*) FROM movements").fetchone()[0]
