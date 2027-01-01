@@ -178,6 +178,8 @@ def loss_notice_page(
     )
     target = write_page(out_path, body)
     total = sum(item.value_cents for item in lines)
+    lost = sum(item.quantity for item in lines if item.kind == "loss")
+    direction = "credited" if total < 0 else "charged"
     emit(
         Report(
             payload={
@@ -186,14 +188,14 @@ def loss_notice_page(
                 "party": party.code,
                 "since": since.isoformat(),
                 "until": until.isoformat(),
-                "containers": sum(item.quantity for item in lines),
+                "containers": lost,
                 "value_cents": total,
                 "lines": [item.payload() for item in lines],
             },
             lines=(
                 f"wrote {target}",
-                f"{party.code}: {sum(item.quantity for item in lines)} container(s) written off, "
-                f"{format_cents(total)} charged",
+                f"{party.code}: {lost} container(s) written off, "
+                f"{format_cents(abs(total))} {direction}",
             ),
         ),
         as_json=context.as_json,

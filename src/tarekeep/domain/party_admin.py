@@ -296,7 +296,7 @@ def merge_parties(
     if outstanding or pooled or cash or promised or steps:
         raise RuleViolation(
             f"party {source.code} still has {outstanding} container(s) out, {pooled} pooled, "
-            f"{promised} promised and {cash} cents of cash. Clear in order:\n{steps}",
+            f"{promised} promised and {format_cents(cash)} of cash. Clear in order:\n{steps}",
             code="party.merge_has_balance",
             party=source.code,
             containers=outstanding,
@@ -433,7 +433,7 @@ def set_active(
             )
         if cash:
             raise RuleViolation(
-                f"party {target.code} still holds {cash} cents of deposit, "
+                f"party {target.code} still holds {format_cents(cash)} of deposit, "
                 f"so it cannot be switched off. Clear in order:\n{steps}",
                 code="party.still_holding_cash",
                 party=target.code,

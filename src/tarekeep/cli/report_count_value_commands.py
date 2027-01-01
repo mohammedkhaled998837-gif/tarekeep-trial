@@ -39,7 +39,7 @@ def count_value_report(
         context,
         rows=rows,
         out_path=out_path,
-        headers=("PARTY", "NAME", "TYPE", "VARIANCE", "RATE", "VALUE"),
+        headers=("PARTY", "NAME", "TYPE", "VARIANCE", "RATE (YARD AT LIST)", "VALUE"),
         csv_headers=("party", "name", "type", "variance", "rate", "value"),
         empty=(f"no count variance was posted between {since.isoformat()} and {until.isoformat()}"),
         closing=(

@@ -213,7 +213,7 @@ def test_export_to_a_file_writes_it(
     assert json.loads(out.read_text(encoding="utf-8"))["party"]["code"] == "ACME"
 
 
-def test_import_parties_reports_bad_rows_and_keeps_the_good_ones(
+def test_import_parties_reports_bad_rows_and_accepts_a_corrected_file(
     database: Database, clock: FixedClock, supervisor: Actor
 ) -> None:
     rows = [
@@ -224,10 +224,14 @@ def test_import_parties_reports_bad_rows_and_keeps_the_good_ones(
     with database.transaction() as connection:
         outcome = imports.parties(connection, clock, actor=supervisor, rows=rows)
     assert outcome.rows == 3
-    assert outcome.created == 2
+    assert outcome.created == 0
     assert outcome.failed == 1
     assert outcome.errors[0].line == 3
     assert outcome.errors[0].code == "input.invalid_code"
+    assert database.connection.execute("SELECT COUNT(*) FROM parties").fetchone()[0] == 0
+    with database.transaction() as connection:
+        retry = imports.parties(connection, clock, actor=supervisor, rows=rows[::2])
+    assert retry.created == 2
     codes = [
         row[0] for row in database.connection.execute("SELECT code FROM parties ORDER BY code")
     ]
@@ -258,12 +262,18 @@ def test_import_container_types_reports_bad_rows(
             effective_from=date(2026, 1, 1),
         )
     assert outcome.rows == 3
-    assert outcome.created == 1
+    assert outcome.created == 0
     assert [error.code for error in outcome.errors] == [
         "input.invalid_amount",
         "input.invalid_value",
     ]
     assert [error.line for error in outcome.errors] == [3, 4]
+    assert database.connection.execute("SELECT COUNT(*) FROM container_types").fetchone()[0] == 0
+    with database.transaction() as connection:
+        retry = imports.container_types(
+            connection, clock, actor=supervisor, rows=rows[:1], effective_from=date(2026, 1, 1)
+        )
+    assert retry.created == 1
 
 
 def test_import_parties_refuses_a_blank_cell(

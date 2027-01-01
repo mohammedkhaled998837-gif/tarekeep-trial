@@ -105,6 +105,7 @@ def intake_command(
     default=None,
     help="Issue past the party's cap, with the reason written on the movement.",
 )
+@click.option("--over-promise", help="Issue stock promised to others, with a signed reason.")
 @click.pass_obj
 def issue_command(
     context: AppContext,
@@ -117,6 +118,7 @@ def issue_command(
     reference: str | None,
     note: str | None,
     allow_duplicate: bool,
+    over_promise: str | None,
     reservation_reference: str | None,
     over_cap: str | None,
 ) -> None:
@@ -133,6 +135,7 @@ def issue_command(
         quantity=quantity,
         reference=reference,
         note=note,
+        over_promise=over_promise,
         reservation_reference=reservation_reference,
         over_cap=over_cap,
     )
@@ -244,14 +247,21 @@ def reverse_command(
 @click.option("--quantity", required=True, type=click.IntRange(min=1), help="Correct total issued.")
 @click.option("--reason", required=True, help="Why the original quantity was wrong.")
 @click.option("--on", "on_text", help="Posting day. Defaults to the issue day or today if closed.")
+@click.option("--over-promise", help="Issue stock promised to others, with a signed reason.")
 @click.pass_obj
 def correct_quantity(
-    context: AppContext, movement_id: str, quantity: int, reason: str, on_text: str | None
+    context: AppContext,
+    movement_id: str,
+    quantity: int,
+    reason: str,
+    on_text: str | None,
+    over_promise: str | None,
 ) -> None:
     """Put the quantity of a pooled issue right, at its original deposit and age."""
     record_movement(
         context,
         movement_reversal.correct_quantity,
+        over_promise=over_promise,
         movement_id=movement_id,
         quantity=quantity,
         reason=reason,

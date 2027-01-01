@@ -65,4 +65,10 @@ def test_a_type_on_two_lines_is_refused(
     assert "count.duplicate_type" in out.out + out.err
     assert run(db, "--json", "counts", "show", session) == 0
     reading = json.loads(capsys.readouterr().out)
+    assert reading["session"]["lines"][0]["counted_quantity"] is None
+    sheet.write_text("type,counted\nCRATE,45\n", encoding="utf-8")
+    assert run(db, "counts", "import", session, str(sheet)) == 0
+    capsys.readouterr()
+    assert run(db, "--json", "counts", "show", session) == 0
+    reading = json.loads(capsys.readouterr().out)
     assert reading["session"]["lines"][0]["counted_quantity"] == 45

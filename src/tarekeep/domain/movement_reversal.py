@@ -83,6 +83,7 @@ def reverse(
         subject="reversal",
     )
     if original.kind is MovementKind.ISSUE:
+        _require_no_correction(connection, original)
         _require_issue_period(connection, original, when)
         return _reverse_issue(
             connection, clock, actor=actor, original=original, reason=reason, on=when
@@ -226,6 +227,24 @@ def _reverse_issue(
     return reversal
 
 
+def _require_no_correction(connection: sqlite3.Connection, original: Movement) -> None:
+    """A cancelled issue must not leave its correction behind on the customer's account."""
+    if not _corrected_by(connection, original):
+        return
+    latest = connection.execute(
+        f"""SELECT m.id,m.occurred_on FROM movements m WHERE m.reference=?
+            AND {movement_records.live_movement("m")} ORDER BY m.id DESC LIMIT 1""",
+        (_correction_mark(original),),
+    ).fetchone()
+    raise RuleViolation(
+        f"{original.id} has a live quantity correction. Reverse that first with "
+        f'movements reverse {latest[0]} --on {latest[1]} --reason "issue cancelled"',
+        code="movement.corrected",
+        movement=original.id,
+        correction=latest[0],
+    )
+
+
 def _require_issue_period(connection: sqlite3.Connection, original: Movement, when: date) -> None:
     try:
         periods.require_open(connection, when)
@@ -262,6 +281,36 @@ def _corrected_by(connection: sqlite3.Connection, original: Movement) -> int:
     )
 
 
+def _undo_reductions(
+    connection: sqlite3.Connection,
+    clock: Clock,
+    *,
+    actor: Actor,
+    original: Movement,
+    difference: int,
+    reason: str,
+    on: date,
+) -> tuple[int, Movement | None]:
+    """Give back what earlier corrections took, to the same lots at the same prices.
+
+    Returns what is left to book, which is below zero when a correction was larger.
+    """
+    undone = None
+    rows = connection.execute(
+        f"""SELECT m.id,m.quantity FROM movements m WHERE m.reference=? AND m.kind='return'
+            AND {movement_records.live_movement("m")} ORDER BY m.id DESC""",
+        (_correction_mark(original),),
+    ).fetchall()
+    for movement_id, quantity in rows:
+        if difference <= 0:
+            break
+        undone = reverse(
+            connection, clock, actor=actor, movement_id=movement_id, reason=reason, on=on
+        )
+        difference -= int(quantity)
+    return difference, undone
+
+
 def _correct_by_difference(
     connection: sqlite3.Connection,
     clock: Clock,
@@ -271,13 +320,13 @@ def _correct_by_difference(
     party: Party,
     lot: sqlite3.Row,
     difference: int,
+    over_promise: str | None,
     reason: str,
     on: date,
 ) -> Movement:
     """Book only the difference once part of the issue has moved on.
 
-    What came back stays as it was recorded. Fewer containers leave this lot and no
-    other; more join it at the price and the age of the day the rest went out.
+    Apply decreases to earlier additions first, then the original and remaining FIFO lots.
     """
     if not reason.strip():
         raise RuleViolation("a correction needs a reason", code="movement.missing_reason")
@@ -287,10 +336,43 @@ def _correct_by_difference(
         code="movement.reversal_before_original",
         subject="correction",
     )
-    left = int(lot["quantity_outstanding"])
+    difference, undone = _undo_reductions(
+        connection,
+        clock,
+        actor=actor,
+        original=original,
+        difference=difference,
+        reason=reason,
+        on=on,
+    )
+    if undone and not difference:
+        return undone
+    lots = connection.execute(
+        """SELECT h.id,h.quantity_outstanding FROM deposit_holdings h
+           JOIN movements m ON m.id=h.issue_movement_id
+           WHERE h.party_id=? AND h.type_id=? AND h.quantity_outstanding>0 AND h.acquired_on<=?
+           ORDER BY CASE WHEN m.reference=? THEN 0 WHEN h.id=? THEN 1 ELSE 2 END,
+                    h.issued_on,h.id""",
+        (party.id, original.type_id, on.isoformat(), _correction_mark(original), lot["id"]),
+    ).fetchall()
+    left = sum(int(item[1]) for item in lots)
     if left + difference < 0:
+        returned = connection.execute(
+            f"""SELECT m.id FROM movements m WHERE m.from_party_id=? AND m.type_id=?
+               AND m.kind='return' AND {movement_records.live_movement("m")}
+               ORDER BY EXISTS(SELECT 1 FROM holding_consumptions c
+                   WHERE c.movement_id=m.id AND c.holding_id=?) DESC,
+                   m.occurred_on DESC,m.id DESC LIMIT 1""",
+            (party.id, original.type_id, lot["id"]),
+        ).fetchone()
+        hint = (
+            f" Reverse the excess return with movements reverse {returned[0]} "
+            f'--on {clock.now().date()} --reason "return counted too high"'
+            if returned
+            else " Check movements list for transfers or losses."
+        )
         raise RuleViolation(
-            f"only {left} of {original.id} are still out, so {-difference} cannot come off it",
+            f"only {left} still out for {party.code}, {-difference} needed." + hint,
             code="movement.correction_exceeds_outstanding",
             movement=original.id,
             outstanding=left,
@@ -312,6 +394,7 @@ def _correct_by_difference(
         to_party_id=party.id if added else None,
         occurred_on=on,
         reference=_correction_mark(original),
+        over_promise=over_promise if added else None,
         note=reason,
     )
     pool_balances.transfer_between(
@@ -333,13 +416,15 @@ def _correct_by_difference(
             acquired_on=on,
         )
     else:
-        consume_from(
-            connection,
-            holding_id=str(lot["id"]),
-            quantity=-difference,
-            movement_id=correction.id,
-            on=on,
-        )
+        needed = -difference
+        for holding_id, available in lots:
+            take = min(needed, available)
+            consume_from(
+                connection, holding_id=holding_id, quantity=take, movement_id=correction.id, on=on
+            )
+            needed -= take
+            if not needed:
+                break
     return correction
 
 
@@ -352,6 +437,7 @@ def correct_quantity(
     quantity: int,
     reason: str,
     on: date | None = None,
+    over_promise: str | None = None,
 ) -> Movement:
     """Put a pooled issue right, preserving both the contracted price and the age."""
     require_capability(actor, Capability.RECORD_MOVEMENT)
@@ -369,7 +455,8 @@ def correct_quantity(
     )
     party = party_of(target)
     refuse_second_reversal(connection, original)
-    difference = quantity - original.quantity - _corrected_by(connection, original)
+    corrected = _corrected_by(connection, original)
+    difference = quantity - original.quantity - corrected
     if not difference:
         raise RuleViolation("that quantity is already recorded", code="movement.same_quantity")
     lot = connection.execute(
@@ -379,8 +466,7 @@ def correct_quantity(
     ).fetchone()
     if lot is None:
         raise RuleViolation("the issue has no lot", code="movement.reversal_conflict")
-    on = on or _correction_day(connection, clock, original.occurred_on)
-    if int(lot["quantity_outstanding"]) != int(lot["quantity_issued"]):
+    if corrected or int(lot["quantity_outstanding"]) != int(lot["quantity_issued"]):
         return _correct_by_difference(
             connection,
             clock,
@@ -389,9 +475,11 @@ def correct_quantity(
             party=party,
             lot=lot,
             difference=difference,
+            over_promise=over_promise,
             reason=reason,
-            on=on,
+            on=on or clock.now().date(),
         )
+    on = on or _correction_day(connection, clock, original.occurred_on)
     reverse(connection, clock, actor=actor, movement_id=original.id, reason=reason, on=on)
     rate = int(lot["rate_cents"])
     require_within_limit(connection, party_id=party.id, additional_cents=quantity * rate, on=on)
@@ -406,6 +494,7 @@ def correct_quantity(
         to_party_id=party.id,
         occurred_on=on,
         reference=original.reference,
+        over_promise=over_promise,
         note=reason,
     )
     send_out(

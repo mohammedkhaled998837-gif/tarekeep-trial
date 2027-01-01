@@ -14,6 +14,7 @@ from typing import Any
 
 from tarekeep.clock import Clock, from_timestamp, parse_iso_date, to_iso_date, to_timestamp
 from tarekeep.domain import audit, periods
+from tarekeep.domain.reservation_capacity import protect_promises
 from tarekeep.errors import InputError, NotFoundError, RuleViolation
 from tarekeep.identifiers import MOVEMENT
 from tarekeep.spec.enums import MovementKind
@@ -94,6 +95,7 @@ def insert(
     reference: str | None = None,
     note: str | None = None,
     adjust_delta: int | None = None,
+    over_promise: str | None = None,
     over_cap_note: str | None = None,
     over_cap_by: str | None = None,
     reverses_movement_id: str | None = None,
@@ -106,6 +108,17 @@ def insert(
     """
     periods.require_open(connection, occurred_on)
     periods.require_not_future(clock, occurred_on, code="movement.in_future", subject="movement")
+    over_promise = clean_text(over_promise, field="over-promise reason", limit=MAX_NOTE_LENGTH)
+    if kind is MovementKind.ISSUE and to_party_id and not reverses_movement_id:
+        protect_promises(
+            connection,
+            actor=actor,
+            type_id=type_id,
+            party_id=to_party_id,
+            quantity=quantity,
+            today=clock.now().date(),
+            reason=over_promise,
+        )
     movement_id = next_identifier(connection, MOVEMENT)
     movement = Movement(
         id=movement_id,
@@ -146,6 +159,10 @@ def insert(
             reverses_movement_id,
         ),
     )
+    if over_promise:
+        connection.execute(
+            "UPDATE movements SET over_promise_note=? WHERE id=?", (over_promise, movement.id)
+        )
     audit.record(
         connection,
         clock,
@@ -155,6 +172,7 @@ def insert(
         entity_id=movement.id,
         after={
             **movement.payload(),
+            "over_promise_note": over_promise,
             "over_cap_note": over_cap_note,
             "over_cap_by": over_cap_by,
         },
@@ -370,7 +388,7 @@ def detail(connection: sqlite3.Connection, movement_id: str) -> dict[str, Any]:
     row = connection.execute(
         """
         SELECT id, kind, type_id, quantity, from_party_id, to_party_id, occurred_on,
-               reference, note, actor_id, recorded_at
+               reference, note, actor_id, recorded_at, over_promise_note
         FROM movements WHERE id = ?
         """,
         (movement_id.strip(),),
@@ -406,7 +424,7 @@ def detail(connection: sqlite3.Connection, movement_id: str) -> dict[str, Any]:
         (movement.id,),
     ).fetchall()
     return {
-        "movement": movement.payload(),
+        "movement": {**movement.payload(), "over_promise_note": row["over_promise_note"]},
         "container_ids": list(container_ids_for(connection, movement.id)),
         "holdings_opened": [
             {

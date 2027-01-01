@@ -1,8 +1,8 @@
 """What is on the road, with which carrier, and what it carries.
 
 A container handed to a carrier leaves the site and has not reached the customer: it
-sits in a state nothing on the shelf shows. The deposit on it is charged to the
-customer already, so the money is on the book while the crate is in a van. This reads
+sits in a state nothing on the shelf shows. The carrier takes over the
+sender's lots at their original rates. This reads
 those serials back, how long each has been moving, and what its deposit comes to, so a
 van that never arrived is a line rather than a phone call three weeks later.
 
@@ -13,12 +13,13 @@ place, and a balance cannot be on a road.
 from __future__ import annotations
 
 import sqlite3
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
-from tarekeep.domain.holding_queries import SERIAL_STATES
-from tarekeep.domain.rate_lookup import list_rates, rate_on
+from tarekeep.domain.holding_queries import SERIAL_STATES, outstanding_as_of
+from tarekeep.errors import RuleViolation
 from tarekeep.spec.enums import ContainerState
 
 
@@ -64,7 +65,7 @@ def in_transit(
     rows = connection.execute(
         f"""
         SELECT c.serial, t.code, t.id, p.code, p.name, m.occurred_on,
-               COALESCE(source.code, '-') AS from_code
+               COALESCE(source.code, '-') AS from_code,p.id,m.id,m.from_party_id
         FROM ({SERIAL_STATES}) AS c
         JOIN container_types AS t ON t.id = c.type_id
         JOIN parties AS p ON p.id = c.holder_party_id
@@ -74,21 +75,21 @@ def in_transit(
           AND m.kind = 'transfer'
           AND m.occurred_on <= :as_of
           AND (:carrier_id IS NULL OR c.holder_party_id = :carrier_id)
-          AND (:from_party_id IS NULL OR m.from_party_id = :from_party_id)
         ORDER BY m.occurred_on, c.serial
         """,
         {
             "state": ContainerState.IN_TRANSIT.value,
             "as_of": to_iso_date(as_of),
             "carrier_id": carrier_id,
-            "from_party_id": from_party_id,
         },
     ).fetchall()
-    rates = list_rates(connection)
+    values = _serial_values(connection, rows, as_of)
     found: list[InTransitContainer] = []
     for row in rows:
+        if from_party_id is not None and row[9] != from_party_id:
+            continue
         since = date.fromisoformat(str(row[5]))
-        rate = rate_on(rates.get(str(row[2])), since)
+        rate = values[row[0]]
         found.append(
             InTransitContainer(
                 serial=str(row[0]),
@@ -102,6 +103,40 @@ def in_transit(
             )
         )
     return tuple(found)
+
+
+def _serial_values(
+    connection: sqlite3.Connection, rows: list[sqlite3.Row], on: date
+) -> dict[str, int]:
+    """Match each serial to outstanding lots from its transfer before applying a sender filter.
+
+    Ledger lots are consumed FIFO even when a different serial is returned. In that case
+    allocate the remaining lots of the same carrier and type to the unmatched serials.
+    """
+    groups = {(row[7], row[2]) for row in rows}
+    prices: dict[tuple[str, str, str], deque[int]] = defaultdict(deque)
+    for lot in outstanding_as_of(connection, on=on):
+        if (lot.party_id, lot.type_id) in groups:
+            prices[lot.party_id, lot.type_id, lot.issue_movement_id].extend(
+                [lot.rate_cents] * lot.quantity_outstanding
+            )
+    values = {}
+    for row in rows:
+        available = prices[row[7], row[2], row[8]]
+        if available:
+            values[row[0]] = available.popleft()
+    spare: dict[tuple[str, str], deque[int]] = defaultdict(deque)
+    for (party, typ, _), rates in prices.items():
+        spare[party, typ].extend(rates)
+    for row in rows:
+        if row[0] not in values:
+            rates = spare[row[7], row[2]]
+            if not rates:
+                raise RuleViolation(
+                    f"no deposit lot for {row[0]}. Run db verify", code="transit.missing_lot"
+                )
+            values[row[0]] = rates.popleft()
+    return values
 
 
 def carrier_totals(

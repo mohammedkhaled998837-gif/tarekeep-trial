@@ -69,7 +69,37 @@ def depot(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Path:
             == 0
         )
         created[party] = capsys.readouterr().out.split()[0]
+    assert (
+        run_at(
+            db,
+            "2026-12-20T09:00:00+00:00",
+            "movements",
+            "issue",
+            "--party",
+            "ONTIME",
+            "--type",
+            "CRATE",
+            "--quantity",
+            "4",
+        )
+        == 0
+    )
     assert run_at(db, "2026-12-20T09:00:00+00:00", "reservations", "fulfil", created["ONTIME"]) == 0
+    assert (
+        run_at(
+            db,
+            "2026-12-23T09:00:00+00:00",
+            "movements",
+            "issue",
+            "--party",
+            "LATE",
+            "--type",
+            "CRATE",
+            "--quantity",
+            "4",
+        )
+        == 0
+    )
     assert run_at(db, "2026-12-23T09:00:00+00:00", "reservations", "fulfil", created["LATE"]) == 0
     capsys.readouterr()
     return db

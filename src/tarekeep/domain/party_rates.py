@@ -20,6 +20,7 @@ from tarekeep.domain import audit, deposit_rates, periods
 from tarekeep.domain.container_types import require_active_type
 from tarekeep.domain.parties import require_active_party
 from tarekeep.domain.permissions import require_capability
+from tarekeep.domain.rate_withdrawal import check_schedule
 from tarekeep.errors import RuleViolation
 from tarekeep.identifiers import PARTY_RATE
 from tarekeep.money import require_amount_range
@@ -53,14 +54,13 @@ def set_rate(
     require_amount_range(deposit_cents, field="deposit")
     periods.require_open(connection, effective_from)
     latest = latest_rate(connection, party_id=party.id, type_id=container_type.id)
-    if latest is not None and effective_from < latest.effective_from:
-        raise RuleViolation(
-            "an agreed rate is append-only; the latest one starts "
-            f"{to_iso_date(latest.effective_from)}",
-            code="rate.not_append_only",
-            party=party.code,
-            type=container_type.code,
-            latest_effective_from=to_iso_date(latest.effective_from),
+    if latest is not None:
+        check_schedule(
+            today=clock.now().date(),
+            start=effective_from,
+            latest=latest.effective_from,
+            type_code=container_type.code,
+            party_code=party.code,
         )
     rate_id = next_identifier(connection, PARTY_RATE)
     connection.execute(

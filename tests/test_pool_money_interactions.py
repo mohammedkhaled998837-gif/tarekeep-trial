@@ -224,8 +224,8 @@ def test_pooled_stock_can_be_damaged_and_comes_back_through_inspection(
     site = depot.connection.execute(
         "SELECT quantity FROM pool_balances WHERE party_id IS NULL"
     ).fetchone()
-    # 100 in, 10 out, 2 released back, 1 destroyed: the scrap leaves the pool.
-    assert int(site["quantity"]) == 91
+    # 100 in, 10 out, 2 released back. Scrap came from quarantine.
+    assert int(site["quantity"]) == 92
     assert exposure_cents(depot.connection) == 3500
 
 
@@ -247,11 +247,7 @@ def test_a_pooled_damage_without_a_quantity_is_refused(
 def test_scrapping_more_pooled_stock_than_the_site_holds_is_refused(
     database: Database, clock: FixedClock, supervisor: Actor
 ) -> None:
-    """A balance may not go negative, so a scrap beyond what is there is refused.
-
-    Before scrap took its quantity off the site this could not fail; now that it does,
-    the refusal is the guard that keeps the balance honest.
-    """
+    """Usable yard stock cannot cover a scrap with nothing in quarantine."""
     with database.transaction() as connection:
         create_type(
             connection,

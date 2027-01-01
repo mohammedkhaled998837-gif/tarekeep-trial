@@ -10,9 +10,11 @@ from tarekeep.cli.context import AppContext
 from tarekeep.cli.dates import day_or_today
 from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.party_commands import parties
+from tarekeep.cli.report_output import emit_lines
 from tarekeep.domain import party_rates
 from tarekeep.domain.container_types import require_type
 from tarekeep.domain.parties import require_party
+from tarekeep.domain.rate_withdrawal import withdraw
 from tarekeep.money import format_cents, parse_cents
 from tarekeep.spec.models import PartyRate
 
@@ -112,3 +114,27 @@ def rates(context: AppContext, reference: str, type_code: str | None, current_on
         as_json=context.as_json,
         out=sys.stdout,
     )
+
+
+@parties.command("withdraw-rate")
+@click.argument("party_reference")
+@click.argument("type_code")
+@click.option("--from", "from_text", required=True, help="First day of the future price.")
+@click.option("--reason", required=True, help="Why this price is being withdrawn.")
+@click.pass_obj
+def withdraw_rate(
+    context: AppContext, party_reference: str, type_code: str, from_text: str, reason: str
+) -> None:
+    """Withdraw a future agreed deposit price before any lot uses it."""
+    start = day_or_today(context, from_text, field="effective date")
+    with context.signed_transaction() as (connection, signer):
+        rate_id = withdraw(
+            connection,
+            context.clock,
+            actor=signer,
+            container_type=require_type(connection, type_code),
+            party=require_party(connection, party_reference),
+            start=start,
+            reason=reason,
+        )
+    emit_lines(context, {"withdrawn_id": rate_id}, (f"Withdrew {rate_id} scheduled for {start}",))

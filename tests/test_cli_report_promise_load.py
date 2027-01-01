@@ -64,6 +64,8 @@ def depot(tmp_path: Path) -> Path:
             "8",
             "--on",
             "2026-12-10",
+            "--over-promise",
+            "replacement delivery due",
         )
         == 0
     )

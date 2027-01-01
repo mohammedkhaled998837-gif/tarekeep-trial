@@ -11,6 +11,7 @@ import sqlite3
 
 from tarekeep.clock import Clock, to_iso_date, to_timestamp
 from tarekeep.domain import audit
+from tarekeep.domain.movement_records import live_movement
 from tarekeep.domain.permissions import require_capability
 from tarekeep.domain.reservations import (
     clean_note,
@@ -31,6 +32,8 @@ def _close(
     status: ReservationStatus,
     note: str | None,
     action: str,
+    movement_id: str | None = None,
+    by_hand: bool = False,
 ) -> Reservation:
     if reservation.status is not ReservationStatus.OPEN:
         raise RuleViolation(
@@ -43,10 +46,10 @@ def _close(
     connection.execute(
         """
         UPDATE reservations
-        SET status = ?, closed_at = ?, closed_by = ?, close_note = ?
+        SET status = ?, closed_at = ?, closed_by = ?, close_note = ?,movement_id=?,by_hand=?
         WHERE id = ?
         """,
-        (status.value, to_timestamp(now), actor.id, note, reservation.id),
+        (status.value, to_timestamp(now), actor.id, note, movement_id, by_hand, reservation.id),
     )
     closed = Reservation(
         id=reservation.id,
@@ -59,6 +62,8 @@ def _close(
         note=reservation.note,
         closed_at=now,
         close_note=note,
+        movement_id=movement_id,
+        by_hand=by_hand,
     )
     audit.record(
         connection,
@@ -80,6 +85,8 @@ def fulfil_reservation(
     actor: Actor,
     reference: str,
     note: str | None = None,
+    movement_id: str | None = None,
+    by_hand: bool = False,
 ) -> Reservation:
     """Mark the promise kept: the containers went out on the day."""
     require_capability(actor, Capability.RECORD_MOVEMENT)
@@ -91,15 +98,70 @@ def fulfil_reservation(
             reservation_id=reservation.id,
             expires_on=to_iso_date(reservation.expires_on),
         )
+    note = clean_note(note, field="close note")
+    if reservation.status is ReservationStatus.OPEN:
+        if by_hand:
+            if movement_id is not None or not note:
+                raise RuleViolation(
+                    'use --by-hand with --note "reason" and no --movement',
+                    code="reservation.manual_note",
+                )
+        else:
+            rows = connection.execute(
+                f"""SELECT m.id,m.quantity FROM movements m
+                   WHERE m.kind='issue' AND m.to_party_id=? AND m.type_id=?
+                     AND (? IS NULL OR m.id=?) AND {live_movement("m")}
+                     AND m.occurred_on >= (SELECT substr(created_at, 1, 10)
+                                           FROM reservations WHERE id = ?)
+                     AND NOT EXISTS(SELECT 1 FROM reservations r WHERE r.movement_id=m.id)
+                   ORDER BY m.occurred_on,m.id""",
+                (
+                    reservation.party_id,
+                    reservation.type_id,
+                    movement_id,
+                    movement_id,
+                    reservation.id,
+                ),
+            ).fetchall()
+            fits = [row for row in rows if row[1] >= reservation.quantity] or rows
+            if len(fits) != 1:
+                choices = ", ".join(f"{mid} ({qty})" for mid, qty in fits)
+                problem = (
+                    f"several issues fit ({choices})"
+                    if choices
+                    else "no unused live issue since the promise fits"
+                )
+                raise RuleViolation(
+                    f"{problem} for {reservation.id}. Use --movement with a matching issue ID "
+                    'or --by-hand --note "reason" if no stock went out.',
+                    code="reservation.issue_required",
+                )
+            movement_id, quantity = fits[0]
+            _check_quantity(reservation, quantity, note)
     return _close(
         connection,
         clock,
         actor=actor,
         reservation=reservation,
         status=ReservationStatus.FULFILLED,
-        note=clean_note(note, field="close note"),
+        by_hand=by_hand,
+        movement_id=movement_id,
+        note=note,
         action="reservation.fulfil",
     )
+
+
+def _check_quantity(reservation: Reservation, quantity: int, note: str | None) -> None:
+    if quantity < reservation.quantity and not note:
+        raise RuleViolation(
+            f"reservation {reservation.id} promises {reservation.quantity}, "
+            f"only {quantity} issued. "
+            'Use --note "reason" to accept a smaller issue.',
+            code="reservation.quantity_mismatch",
+            reservation_id=reservation.id,
+            promised=reservation.quantity,
+            issued=quantity,
+        )
 
 
 def fulfil_for_issue(
@@ -112,6 +174,7 @@ def fulfil_for_issue(
     type_id: str,
     quantity: int,
     movement_id: str,
+    note: str | None = None,
 ) -> Reservation:
     """Close the promise an issue just kept, refusing a mismatch.
 
@@ -132,22 +195,13 @@ def fulfil_for_issue(
             code="reservation.other_type",
             reservation_id=reservation.id,
         )
-    if reservation.quantity != quantity:
-        raise RuleViolation(
-            f"reservation {reservation.id} promises {reservation.quantity}, not {quantity}",
-            code="reservation.quantity_mismatch",
-            reservation_id=reservation.id,
-            promised=reservation.quantity,
-            issued=quantity,
-        )
-    return _close(
+    return fulfil_reservation(
         connection,
         clock,
         actor=actor,
-        reservation=reservation,
-        status=ReservationStatus.FULFILLED,
-        note=f"issued as {movement_id}",
-        action="reservation.fulfil",
+        reference=reference,
+        movement_id=movement_id,
+        note=note if quantity < reservation.quantity else f"issued as {movement_id}",
     )
 
 

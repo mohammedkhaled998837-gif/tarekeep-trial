@@ -11,8 +11,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
-from tarekeep.clock import to_iso_date
-from tarekeep.domain.movement_records import live_movement
+from tarekeep.domain.losses import group_losses, loss_reading
 
 OUT_OF_SERVICE = ("loss", "damage", "scrap")
 
@@ -23,6 +22,7 @@ class TypeLoss:
 
     type_code: str
     type_name: str
+    value_cents: int
     lost: int
     damaged: int
     scrapped: int
@@ -30,7 +30,7 @@ class TypeLoss:
     @property
     def total(self) -> int:
         """How many containers of this type left the pool."""
-        return self.lost + self.damaged + self.scrapped
+        return self.lost + self.scrapped
 
     def payload(self) -> dict[str, object]:
         """The row as the JSON surface shows it."""
@@ -41,6 +41,7 @@ class TypeLoss:
             "damaged": self.damaged,
             "scrapped": self.scrapped,
             "total": self.total,
+            "value_cents": self.value_cents,
         }
 
 
@@ -48,31 +49,12 @@ def losses_by_type(
     connection: sqlite3.Connection, *, since: date, until: date
 ) -> tuple[TypeLoss, ...]:
     """Every type that lost containers in the period, the worst first."""
-    rows = connection.execute(
-        f"""
-        SELECT t.code, t.name, m.kind, COALESCE(SUM(m.quantity), 0)
-        FROM movements AS m
-        JOIN container_types AS t ON t.id = m.type_id
-        WHERE {live_movement("m", ":until")}
-          AND m.kind IN ('loss', 'damage', 'scrap')
-          AND m.occurred_on >= :since AND m.occurred_on <= :until
-        GROUP BY t.id, m.kind
-        """,
-        {"since": to_iso_date(since), "until": to_iso_date(until)},
-    ).fetchall()
-    totals: dict[tuple[str, str], dict[str, int]] = {}
-    for code, name, kind, quantity in rows:
-        bucket = totals.setdefault((str(code), str(name)), {})
-        bucket[str(kind)] = int(quantity)
+    groups = group_losses(
+        loss_reading(connection, since=since, until=until), "type_code", "type_name"
+    )
     out = [
-        TypeLoss(
-            type_code=code,
-            type_name=name,
-            lost=bucket.get("loss", 0),
-            damaged=bucket.get("damage", 0),
-            scrapped=bucket.get("scrap", 0),
-        )
-        for (code, name), bucket in totals.items()
+        TypeLoss(code, name, item.value_cents, item.lost, item.damaged, item.scrapped)
+        for (code, name), item in groups.items()
     ]
     out.sort(key=lambda item: (-item.total, item.type_code))
     return tuple(out)

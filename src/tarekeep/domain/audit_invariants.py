@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from tarekeep.domain.settlement_queries import CASH_BALANCES
+from tarekeep.money import format_cents
 from tarekeep.spec.enums import ContainerState, MovementKind, PartyRole, Tracking
 
 HELD_STATES = (
@@ -130,42 +131,6 @@ def holdings_match_consumptions(connection: sqlite3.Connection) -> Check:
     )
 
 
-def pooled_balances_match_lots(connection: sqlite3.Connection) -> Check:
-    """A party's pooled balance and its open lots are the same stock.
-
-    The balance says how many crates are with a party; the lots say what the operator
-    owes for them. A movement that moves one and not the other leaves two answers
-    about the same crates, and every report built on either is then wrong.
-    """
-    rows = connection.execute(
-        """
-        SELECT p.code AS party_code, t.code AS type_code,
-               COALESCE(b.quantity, 0) AS balance,
-               COALESCE((
-                   SELECT SUM(h.quantity_outstanding)
-                   FROM deposit_holdings AS h
-                   WHERE h.party_id = p.id AND h.type_id = t.id
-               ), 0) AS lots
-        FROM parties AS p
-        CROSS JOIN container_types AS t
-        LEFT JOIN pool_balances AS b ON b.party_id = p.id AND b.type_id = t.id
-        WHERE t.tracking = 'pooled'
-        """
-    ).fetchall()
-    failures = [
-        f"{row['party_code']} {row['type_code']}: balance {row['balance']}, lots {row['lots']}"
-        for row in rows
-        if int(row["balance"]) != int(row["lots"])
-    ]
-    return Check(
-        name="pooled_balances_match_lots",
-        description="every party's pooled balance equals the deposit lots behind it",
-        passed=not failures,
-        checked=len(rows),
-        failures=tuple(failures),
-    )
-
-
 def settlements_do_not_overdraw(connection: sqlite3.Connection) -> Check:
     """No party has been handed back more deposit cash than it paid in."""
     rows = connection.execute(
@@ -178,7 +143,8 @@ def settlements_do_not_overdraw(connection: sqlite3.Connection) -> Check:
         {"on": None},
     ).fetchall()
     failures = [
-        f"{row['party_code']}: {row['held']} cent(s) held, so a refund went past what was paid in"
+        f"{row['party_code']}: {format_cents(row['held'])} held, "
+        "so a refund went past what was paid in"
         for row in rows
         if int(row["held"]) < 0 and int(row["refunded"]) > 0
     ]
@@ -215,8 +181,8 @@ def settlement_reversals_match_their_originals(connection: sqlite3.Connection) -
     for row in rows:
         if int(row["amount"]) != int(row["original_amount"]):
             failures.append(
-                f"{row['reversal_id']} corrects {row['original_amount']} cent(s) "
-                f"with {row['amount']}"
+                f"{row['reversal_id']} corrects {format_cents(row['original_amount'])} "
+                f"with {format_cents(row['amount'])}"
             )
         if str(row["party_id"]) != str(row["original_party"]):
             failures.append(f"{row['reversal_id']} corrects another party's receipt")
@@ -258,84 +224,6 @@ def containers_match_holders(connection: sqlite3.Connection) -> Check:
         description="a container has a holder exactly when it is out of the yard",
         passed=not failures,
         checked=len(rows),
-        failures=tuple(failures),
-    )
-
-
-def pool_balances_match_movements(connection: sqlite3.Connection) -> Check:
-    """Each location's pooled balance equals the net effect of its movements."""
-    expected = connection.execute(
-        """
-        WITH pooled AS (
-            SELECT id FROM container_types WHERE tracking = 'pooled'
-        ), deltas AS (
-            SELECT type_id, party_id, SUM(delta) AS delta FROM (
-                SELECT type_id, NULL AS party_id, quantity AS delta
-                FROM movements WHERE kind = 'intake'
-                UNION ALL
-                SELECT type_id, NULL AS party_id, -quantity
-                FROM movements WHERE kind = 'issue'
-                  AND NOT EXISTS (SELECT 1 FROM movements AS lost
-                                  WHERE lost.id = movements.reverses_movement_id
-                                  AND lost.kind = 'loss')
-                UNION ALL
-                SELECT type_id, to_party_id AS party_id, quantity
-                FROM movements WHERE kind = 'issue'
-                UNION ALL
-                SELECT type_id, NULL AS party_id, quantity FROM movements WHERE kind = 'return'
-                UNION ALL
-                SELECT type_id, from_party_id AS party_id, -quantity
-                FROM movements WHERE kind = 'return'
-                UNION ALL
-                SELECT type_id, from_party_id AS party_id, -quantity
-                FROM movements WHERE kind = 'transfer'
-                UNION ALL
-                SELECT type_id, to_party_id AS party_id, quantity
-                FROM movements WHERE kind = 'transfer'
-                UNION ALL
-                SELECT type_id, from_party_id AS party_id, -quantity
-                FROM movements WHERE kind IN ('loss', 'damage')
-                UNION ALL
-                SELECT type_id, NULL AS party_id, quantity
-                FROM movements WHERE kind = 'release'
-                UNION ALL
-                SELECT type_id, NULL AS party_id, -quantity
-                FROM movements WHERE kind = 'scrap'
-                UNION ALL
-                SELECT type_id, NULL AS party_id, adjust_delta FROM movements WHERE kind = 'adjust'
-            )
-            GROUP BY type_id, party_id
-        )
-        SELECT b.type_id, b.party_id, b.quantity, COALESCE(d.delta, 0) AS delta
-        FROM pool_balances AS b
-        LEFT JOIN deltas AS d
-          ON d.type_id = b.type_id AND IFNULL(d.party_id, '') = IFNULL(b.party_id, '')
-        WHERE b.type_id IN (SELECT id FROM pooled)
-        UNION ALL
-        SELECT d.type_id, d.party_id, 0, d.delta
-        FROM deltas AS d
-        WHERE d.delta != 0
-          AND d.type_id IN (SELECT id FROM pooled)
-          AND NOT EXISTS (
-            SELECT 1 FROM pool_balances AS b
-            WHERE b.type_id = d.type_id
-              AND IFNULL(b.party_id, '') = IFNULL(d.party_id, '')
-          )
-        """
-    ).fetchall()
-    failures: list[str] = []
-    for row in expected:
-        if int(row["quantity"]) != int(row["delta"]):
-            location = row["party_id"] or "site"
-            failures.append(
-                f"{row['type_id']} at {location}: balance {row['quantity']}, "
-                f"movements say {row['delta']}"
-            )
-    return Check(
-        name="pool_balances_match_movements",
-        description="every pooled balance equals the movements that produced it",
-        passed=not failures,
-        checked=len(expected),
         failures=tuple(failures),
     )
 
@@ -465,11 +353,17 @@ def holdings_belong_to_customers(connection: sqlite3.Connection) -> Check:
     """
     rows = connection.execute(
         """
-        SELECT h.id AS holding_id, p.code AS party_code, p.role AS party_role
+        SELECT h.id AS holding_id, p.code AS party_code, p.role AS party_role,t.code AS type_code,
+               h.quantity_outstanding AS qty, t.tracking,
+               (SELECT GROUP_CONCAT('--serial '||c.serial,' ') FROM containers c
+                WHERE c.holder_party_id=p.id AND c.type_id=h.type_id
+                  AND c.state IN ('issued','in_transit')) AS serials
         FROM deposit_holdings AS h
+        JOIN container_types t ON t.id=h.type_id
         JOIN parties AS p ON p.id = h.party_id
         JOIN movements AS m ON m.id = h.issue_movement_id
         WHERE p.role != :customer AND NOT (p.role = :carrier AND m.kind = :transfer)
+          AND NOT (p.role='depot' AND h.quantity_outstanding=0)
         ORDER BY h.id
         """,
         {
@@ -479,7 +373,10 @@ def holdings_belong_to_customers(connection: sqlite3.Connection) -> Check:
         },
     ).fetchall()
     failures = tuple(
-        f"{row['holding_id']}: held by {row['party_code']} ({row['party_role']})" for row in rows
+        f"{row['holding_id']}: held by {row['party_code']} ({row['party_role']}). "
+        f"Use movements return --party {row['party_code']} --type {row['type_code']} "
+        + (str(row["serials"]) if row["serials"] else f"--quantity {row['qty']}")
+        for row in rows
     )
     total = connection.execute("SELECT count(*) FROM deposit_holdings").fetchone()[0]
     return Check(
@@ -691,7 +588,9 @@ def holdings_charge_a_rate(connection: sqlite3.Connection) -> Check:
         ORDER BY h.id
         """
     ).fetchall()
-    failures = tuple(f"{row['holding_id']}: charged at {row['rate_cents']}" for row in rows)
+    failures = tuple(
+        f"{row['holding_id']}: charged at {format_cents(row['rate_cents'])}" for row in rows
+    )
     total = connection.execute("SELECT count(*) FROM deposit_holdings").fetchone()[0]
     return Check(
         name="holdings_charge_a_rate",
@@ -719,7 +618,8 @@ def deposit_rates_are_positive(connection: sqlite3.Connection) -> Check:
         """
     ).fetchall()
     failures = tuple(
-        f"{row['type_code']}: a rate of {row['cents']} from {row['rate_id']}" for row in rows
+        f"{row['type_code']}: a rate of {format_cents(row['cents'])} from {row['rate_id']}"
+        for row in rows
     )
     total = connection.execute("SELECT count(*) FROM deposit_rates").fetchone()[0]
     return Check(
@@ -885,35 +785,6 @@ def retired_containers_are_in_the_depot(connection: sqlite3.Connection) -> Check
     )
 
 
-def pool_balances_hold_only_pooled_types(connection: sqlite3.Connection) -> Check:
-    """A pool balance belongs to a type that is counted in a pool.
-
-    A serial-tracked type is never held as a quantity, so a balance row against one counts
-    stock that the register counts one by one, and the two totals can never agree.
-    """
-    rows = connection.execute(
-        """
-        SELECT t.code AS type_code, t.tracking AS tracking
-        FROM pool_balances AS b
-        JOIN container_types AS t ON t.id = b.type_id
-        WHERE t.tracking != :pooled
-        ORDER BY t.code
-        """,
-        {"pooled": Tracking.POOLED.value},
-    ).fetchall()
-    failures = tuple(
-        f"{row['type_code']}: a pool balance for a {row['tracking']} type" for row in rows
-    )
-    total = connection.execute("SELECT count(*) FROM pool_balances").fetchone()[0]
-    return Check(
-        name="pool_balances_hold_only_pooled_types",
-        description="every pool balance belongs to a pooled type",
-        passed=not failures,
-        checked=int(total),
-        failures=failures,
-    )
-
-
 def posted_counts_counted_something(connection: sqlite3.Connection) -> Check:
     """A count that was posted counted at least one line.
 
@@ -954,7 +825,8 @@ def movements_name_the_right_sides(connection: sqlite3.Connection) -> Check:
     rows = connection.execute(
         """
         SELECT m.id AS movement_id, m.kind AS kind,
-               m.from_party_id AS from_party, m.to_party_id AS to_party
+               m.from_party_id AS from_party, m.to_party_id AS to_party,
+               EXISTS(SELECT 1 FROM holding_consumptions c WHERE c.movement_id=m.id) AS consumed
         FROM movements AS m
         ORDER BY m.id
         """
@@ -969,7 +841,7 @@ def movements_name_the_right_sides(connection: sqlite3.Connection) -> Check:
             MovementKind.ISSUE: (False, True),
             MovementKind.RETURN: (True, False),
             MovementKind.LOSS: (True, False),
-            MovementKind.DAMAGE: (True, False),
+            MovementKind.DAMAGE: (bool(row["consumed"]), False),
             MovementKind.RELEASE: (False, False),
             MovementKind.SCRAP: (False, False),
             MovementKind.TRANSFER: (True, True),

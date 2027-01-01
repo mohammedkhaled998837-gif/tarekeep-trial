@@ -69,6 +69,21 @@ def depot(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Path:
             == 0
         )
         created[party] = capsys.readouterr().out.split()[0]
+    assert (
+        run_at(
+            db,
+            "2026-12-20T09:00:00+00:00",
+            "movements",
+            "issue",
+            "--party",
+            "GOOD",
+            "--type",
+            "CRATE",
+            "--quantity",
+            "4",
+        )
+        == 0
+    )
     assert run_at(db, "2026-12-20T09:00:00+00:00", "reservations", "fulfil", created["GOOD"]) == 0
     assert run(db, "reservations", "expire") == 0
     capsys.readouterr()

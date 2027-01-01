@@ -62,7 +62,7 @@ def generate(
 )
 @click.pass_obj
 def generate_all(context: AppContext, from_text: str, to_text: str, tag: str | None) -> None:
-    """Issue a statement for every trading party, skipping the ones already covered."""
+    """Issue a statement for every active customer, skipping the ones already covered."""
     signer = context.signed_in()
     period_start = parse_iso_date(from_text, field="from")
     period_end = parse_iso_date(to_text, field="to")

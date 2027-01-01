@@ -115,13 +115,14 @@ def test_the_write_offs_and_their_deposit_are_named(
         == 0
     )
     reading = json.loads(capsys.readouterr().out)
-    assert reading["containers"] == 3
-    assert reading["value_cents"] == 1500
+    assert reading["containers"] == 1
+    assert reading["value_cents"] == 500
+    assert reading["lines"][1]["value_cents"] == 0
     assert [item["how"] for item in reading["lines"]] == ["lost", "damaged"]
     page = target.read_text(encoding="utf-8")
     assert "Good Bakery" in page
     assert "damaged" in page
-    assert "15.00" in page
+    assert "5.00" in page
 
 
 def test_a_clean_period_reads_empty(

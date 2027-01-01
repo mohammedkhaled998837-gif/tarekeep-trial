@@ -18,8 +18,10 @@ from tarekeep.domain.container_types import (
     set_type_note,
 )
 from tarekeep.domain.deposit_rates import rates_for
+from tarekeep.domain.rate_withdrawal import withdraw
 from tarekeep.money import format_cents, parse_cents
 from tarekeep.spec.enums import Tracking, choice_list, parse_choice
+from tarekeep.spec.models import DepositRate
 
 
 @click.group()
@@ -67,6 +69,15 @@ def add(
     emit_lines(context, {"type": container_type.payload()}, lines)
 
 
+def _prices(context: AppContext, type_id: str) -> tuple[DepositRate | None, DepositRate | None]:
+    today = context.clock.now().date()
+    history = rates_for(context.database.connection, type_id)
+    return (
+        next((r for r in reversed(history) if r.effective_from <= today), None),
+        next((r for r in history if r.effective_from > today), None),
+    )
+
+
 @types.command("list")
 @click.option("--all", "include_inactive", is_flag=True, help="Include retired types.")
 @click.pass_obj
@@ -75,11 +86,8 @@ def list_command(context: AppContext, include_inactive: bool) -> None:
     found = list_types(context.database.connection, include_inactive=include_inactive)
     rows = []
     details = []
-    today = context.clock.now().date()
     for container_type in found:
-        history = rates_for(context.database.connection, container_type.id)
-        active = next((r for r in reversed(history) if r.effective_from <= today), None)
-        coming = next((r for r in history if r.effective_from > today), None)
+        active, coming = _prices(context, container_type.id)
         details.append(
             {
                 **container_type.payload(),
@@ -112,6 +120,7 @@ def list_command(context: AppContext, include_inactive: bool) -> None:
 def show(context: AppContext, reference: str) -> None:
     """Show one container type."""
     container_type = require_type(context.database.connection, reference)
+    active, coming = _prices(context, container_type.id)
     lines = (
         f"id         {container_type.id}",
         f"code       {container_type.code}",
@@ -119,8 +128,24 @@ def show(context: AppContext, reference: str) -> None:
         f"tracking   {container_type.tracking.value}",
         f"active     {yes_no(container_type.active)}",
         f"note       {container_type.note or '-'}",
+        f"deposit    {format_cents(active.deposit_cents)} from {active.effective_from}"
+        if active
+        else "deposit    -",
+        f"next       {format_cents(coming.deposit_cents)} from {coming.effective_from}"
+        if coming
+        else "next       -",
     )
-    emit_lines(context, {"type": container_type.payload()}, lines)
+    emit_lines(
+        context,
+        {
+            "type": {
+                **container_type.payload(),
+                "deposit_cents": active.deposit_cents if active else None,
+                "next_rate": coming.payload() if coming else None,
+            }
+        },
+        lines,
+    )
 
 
 @types.command("note")
@@ -243,3 +268,23 @@ def _switch(context: AppContext, reference: str, *, active: bool) -> None:
         )
     state = "in service" if container_type.active else "retired"
     emit_lines(context, {"type": container_type.payload()}, (f"{container_type.code}  {state}",))
+
+
+@types.command("withdraw-rate")
+@click.argument("type_code")
+@click.option("--from", "from_text", required=True, help="First day of the future price.")
+@click.option("--reason", required=True, help="Why this price is being withdrawn.")
+@click.pass_obj
+def withdraw_rate(context: AppContext, type_code: str, from_text: str, reason: str) -> None:
+    """Withdraw a future deposit price before any lot uses it."""
+    start = day_or_today(context, from_text, field="effective date")
+    with context.signed_transaction() as (connection, signer):
+        rate_id = withdraw(
+            connection,
+            context.clock,
+            actor=signer,
+            container_type=require_type(connection, type_code),
+            start=start,
+            reason=reason,
+        )
+    emit_lines(context, {"withdrawn_id": rate_id}, (f"Withdrew {rate_id} scheduled for {start}",))

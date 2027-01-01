@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import parse_iso_date, to_iso_date
+from tarekeep.domain.unposted_counts import unposted_counts
 from tarekeep.errors import InputError
 from tarekeep.store.sql import movement_value_cents
 
@@ -137,14 +138,10 @@ def review(connection: sqlite3.Connection, *, period_start: date, period_end: da
         """,
         bounds,
     ).fetchone()
-    open_counts = int(
-        connection.execute(
-            "SELECT COUNT(*) FROM count_sessions WHERE status IN ('open', 'closed')"
-        ).fetchone()[0]
-    )
+    open_counts = len(unposted_counts(connection, on=period_end))
     runs = int(
         connection.execute(
-            "SELECT COUNT(*) FROM aged_loss_runs WHERE as_of BETWEEN :start AND :end",
+            "SELECT COUNT(*) FROM aged_loss_runs WHERE dry_run=0 AND as_of BETWEEN :start AND :end",
             bounds,
         ).fetchone()[0]
     )

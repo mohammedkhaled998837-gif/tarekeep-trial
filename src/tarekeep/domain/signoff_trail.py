@@ -39,7 +39,7 @@ SIGNOFFS = (
     (
         "write-offs run",
         "SELECT actor_id, COUNT(*) FROM aged_loss_runs "
-        "WHERE date(recorded_at) BETWEEN :since AND :until GROUP BY actor_id",
+        "WHERE dry_run=0 AND date(recorded_at) BETWEEN :since AND :until GROUP BY actor_id",
     ),
 )
 

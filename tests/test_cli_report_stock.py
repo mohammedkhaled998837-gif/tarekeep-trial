@@ -354,7 +354,8 @@ def test_the_pool_report_can_be_written_to_a_csv(
     assert "wrote" in capsys.readouterr().out
     written = target.read_text().splitlines()
     assert written[0] == "position,count"
-    assert any(line.startswith("CRATE with parties,") for line in written)
+    assert any(line.startswith("CRATE with customers,") for line in written)
+    assert any(line.startswith("CRATE with carriers,") for line in written)
 
 
 def test_the_headroom_report_can_show_only_the_parties_with_no_room(

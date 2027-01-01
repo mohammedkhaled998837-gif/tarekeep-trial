@@ -23,6 +23,7 @@ from tarekeep.domain.movement_targets import (
     resolve,
 )
 from tarekeep.domain.permissions import require_capability
+from tarekeep.domain.pooled_quarantine import require_waiting
 from tarekeep.domain.transitions import next_state
 from tarekeep.spec.enums import Capability, MovementKind
 from tarekeep.spec.models import Actor, Movement, Party
@@ -293,6 +294,14 @@ def _settle(
         serials=serials,
         quantity=quantity,
     )
+    if not target.serialised:
+        require_waiting(
+            connection,
+            type_id=target.container_type.id,
+            code=target.container_type.code,
+            on=occurred_on,
+            quantity=target.quantity,
+        )
     movement = movement_records.insert(
         connection,
         clock,
@@ -329,14 +338,5 @@ def _settle(
             type_id=target.container_type.id,
             party_id=None,
             delta=target.quantity,
-        )
-    elif kind is MovementKind.SCRAP:
-        # Destroyed stock is not stock: the site's balance has to lose it, or the
-        # pool keeps counting crates that no longer exist.
-        pool_balances.adjust(
-            connection,
-            type_id=target.container_type.id,
-            party_id=None,
-            delta=-target.quantity,
         )
     return movement

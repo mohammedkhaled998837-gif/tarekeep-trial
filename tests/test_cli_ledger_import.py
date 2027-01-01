@@ -275,8 +275,24 @@ def test_import_containers_from_a_file(
         == 1
     )
     output = capsys.readouterr().out
-    assert "created  2" in output
+    assert "created  0" in output
     assert "line 4: container.duplicate_serial" in output
+    assert run(ready, "containers", "show", "K-1") != 0
+    write_csv(source, "serial,type,acquired\nK-1,KEG50,2026-01-02\nK-2,KEG50,\n")
+    assert (
+        run(
+            ready,
+            "--actor",
+            SIGNER,
+            "ledger",
+            "import-containers",
+            str(source),
+            "--acquired",
+            "2026-01-01",
+        )
+        == 0
+    )
+    assert "created  2" in capsys.readouterr().out
     assert run(ready, "containers", "show", "K-1") == 0
     assert "acquired   2026-01-02" in capsys.readouterr().out
 
@@ -386,9 +402,12 @@ def test_import_movements_reports_the_lines_it_refused(
     capsys.readouterr()
     assert run(ready, "--actor", SIGNER, "ledger", "import-movements", str(source)) == 1
     output = capsys.readouterr().out
-    assert "created  1" in output
+    assert "created  0" in output
     assert "line 3: import.unknown_kind" in output
     assert "line 4: party.unknown" in output
+    write_csv(source, "occurred_on,kind,type,quantity,party\n2026-01-03,intake,PAL,10,\n")
+    assert run(ready, "--actor", SIGNER, "ledger", "import-movements", str(source)) == 0
+    assert "created  1" in capsys.readouterr().out
 
 
 def test_import_movements_refuses_a_row_inside_a_closed_period(

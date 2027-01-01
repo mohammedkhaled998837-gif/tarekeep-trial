@@ -30,6 +30,7 @@ def promise_parties_report(
             str(item.dropped),
             str(item.lapsed),
             f"{item.share_kept * 100:.0f}%",
+            str(item.by_hand),
         )
         for item in found
     ]
@@ -37,8 +38,17 @@ def promise_parties_report(
         context,
         rows=rows,
         out_path=out_path,
-        headers=("PARTY", "NAME", "PROMISED", "KEPT", "DROPPED", "LAPSED", "KEPT %"),
-        csv_headers=("party", "name", "promised", "kept", "dropped", "lapsed", "share_kept"),
+        headers=("PARTY", "NAME", "PROMISED", "KEPT", "DROPPED", "LAPSED", "KEPT %", "BY HAND"),
+        csv_headers=(
+            "party",
+            "name",
+            "promised",
+            "kept",
+            "dropped",
+            "lapsed",
+            "share_kept",
+            "by_hand",
+        ),
         closing=(
             f"{len(found)} customer(s) promised {sum(i.promised for i in found)} time(s) "
             f"over {since.isoformat()}..{until.isoformat()}"

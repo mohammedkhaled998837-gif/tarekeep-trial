@@ -86,15 +86,16 @@ def pay_out_command(
     rows = [(line.party_code, format_cents(line.refundable_cents)) for line in run.lines]
     lines = list(table(("CODE", "REFUND"), rows))
     if not rows:
-        lines.append("nothing to hand back")
-    lines.append(
-        f"{run.id} paid {format_cents(run.total_cents)} to {run.party_count} part(ies) "
-        f"on {run.opened_on.isoformat()}"
-    )
+        lines.append("nothing to hand back. No payout number was issued.")
+    else:
+        lines.append(
+            f"{run.id} paid {format_cents(run.total_cents)} to {run.party_count} part(ies) "
+            f"on {run.opened_on.isoformat()}"
+        )
     emit(
         Report(
             payload={
-                "run": run.id,
+                "run": run.id or None,
                 "opened_on": run.opened_on.isoformat(),
                 "total_cents": run.total_cents,
                 "parties": run.party_count,

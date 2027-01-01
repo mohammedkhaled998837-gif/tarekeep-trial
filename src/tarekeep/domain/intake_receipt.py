@@ -21,7 +21,6 @@ from tarekeep.domain.letter_render import (
     rows_table,
 )
 from tarekeep.domain.movement_records import live_movement
-from tarekeep.domain.rate_lookup import list_rates, rate_on
 from tarekeep.money import format_cents
 
 
@@ -60,11 +59,12 @@ def intake_receipt(
     until: date,
 ) -> tuple[str, tuple[ReturnedLine, ...]]:
     """The receipt for one customer's returns, and the movements it names."""
-    rates = list_rates(connection)
     rows = connection.execute(
         f"""
-        SELECT m.occurred_on, t.code, t.id, m.quantity
+        SELECT m.occurred_on, t.code, h.rate_cents, hc.quantity
         FROM movements AS m
+        JOIN holding_consumptions hc ON hc.movement_id=m.id
+        JOIN deposit_holdings h ON h.id=hc.holding_id
         JOIN container_types AS t ON t.id = m.type_id
         WHERE m.from_party_id = :party AND m.kind = 'return' AND {live_movement("m", ":until")}
           AND m.occurred_on >= :since AND m.occurred_on <= :until
@@ -77,7 +77,7 @@ def intake_receipt(
             on=date.fromisoformat(str(row[0])),
             type_code=str(row[1]),
             quantity=int(row[3]),
-            rate_cents=rate_on(rates.get(str(row[2])), date.fromisoformat(str(row[0]))),
+            rate_cents=int(row[2]),
         )
         for row in rows
     )

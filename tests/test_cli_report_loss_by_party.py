@@ -125,7 +125,8 @@ def depot(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Path:
 def test_the_worst_customer_is_read_first(depot: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert run(depot, "--json", "reports", "loss-by-party", "--since", "2026-12-01") == 0
     reading = json.loads(capsys.readouterr().out)
-    assert reading["total"] == 7
+    assert reading["total"] == 6
+    assert reading["parties"][1]["damaged"] == 1
     assert [item["party"] for item in reading["parties"]] == ["GOOD", "SPOT"]
     worst = reading["parties"][0]
     assert worst["lost"] == 6

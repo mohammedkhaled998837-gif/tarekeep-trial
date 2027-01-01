@@ -31,7 +31,13 @@ from tarekeep.spec.models import Actor
 
 
 def post(
-    connection: sqlite3.Connection, clock: Clock, *, actor: Actor, session_id: str, on: date
+    connection: sqlite3.Connection,
+    clock: Clock,
+    *,
+    actor: Actor,
+    session_id: str,
+    on: date,
+    over_promise: str | None = None,
 ) -> tuple[str, ...]:
     """Turn each variance into a movement, signed by someone other than the counter."""
     require_capability(actor, Capability.POST_COUNT)
@@ -66,7 +72,15 @@ def post(
                 session=session.id,
             )
         movements.append(
-            _post_line(connection, clock, actor=actor, session=session, line=line, on=on)
+            _post_line(
+                connection,
+                clock,
+                actor=actor,
+                session=session,
+                line=line,
+                on=on,
+                over_promise=over_promise,
+            )
         )
     connection.execute(
         "UPDATE count_sessions SET status = ?, posted_at = ?, posted_by = ? WHERE id = ?",
@@ -153,6 +167,7 @@ def _post_surplus(
     connection: sqlite3.Connection,
     clock: Clock,
     *,
+    over_promise: str | None,
     actor: Actor,
     session: CountSession,
     line: CountLine,
@@ -162,6 +177,31 @@ def _post_surplus(
 ) -> str:
     """More containers at a party than the ledger says: an issue, and a lot for it."""
     quantity = abs(variance)
+    loss = connection.execute(
+        f"""SELECT m.id,m.quantity,p.code,t.code FROM movements m
+            JOIN parties p ON p.id=m.from_party_id JOIN container_types t ON t.id=m.type_id
+            WHERE m.from_party_id=? AND m.type_id=? AND m.kind='loss'
+            AND {movement_records.live_movement("m")}
+            ORDER BY m.quantity=? DESC,m.occurred_on DESC,m.id DESC LIMIT 1""",
+        (party_id, line.type_id, quantity),
+    ).fetchone()
+    if loss:
+        recovery_day = clock.now().date()
+        remainder = int(loss[1]) - quantity
+        follow = (
+            f" Then record the smaller loss with movements loss --party {loss[2]} "
+            f"--type {loss[3]} --quantity {remainder} --on {recovery_day}."
+            if remainder > 0
+            else ""
+        )
+        raise RuleViolation(
+            f"{loss[2]} has an open loss of {loss[1]} {loss[3]}. If found, use "
+            f'movements reverse {loss[0]} --on {recovery_day} --reason "found at count".'
+            f"{follow} Cancel the outdated count with counts cancel {session.id} "
+            '--reason "recount". Then count again.',
+            code="count.open_loss",
+            movement=loss[0],
+        )
     rate = party_rates.charge_cents(connection, party_id=party_id, type_id=line.type_id, on=on)
     require_within_limit(
         connection,
@@ -174,6 +214,7 @@ def _post_surplus(
         clock,
         actor=actor,
         kind=MovementKind.ISSUE,
+        over_promise=over_promise,
         type_id=line.type_id,
         quantity=quantity,
         from_party_id=None,
@@ -200,6 +241,7 @@ def _post_line(
     connection: sqlite3.Connection,
     clock: Clock,
     *,
+    over_promise: str | None,
     actor: Actor,
     session: CountSession,
     line: CountLine,
@@ -226,6 +268,7 @@ def _post_line(
     return _post_surplus(
         connection,
         clock,
+        over_promise=over_promise,
         actor=actor,
         session=session,
         line=line,

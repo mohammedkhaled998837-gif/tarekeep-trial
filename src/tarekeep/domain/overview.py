@@ -14,7 +14,6 @@ from datetime import date
 
 from tarekeep.domain import (
     ageing,
-    counts,
     movements,
     payout_runs,
     periods,
@@ -26,6 +25,8 @@ from tarekeep.domain.period_review import post_close_changes
 from tarekeep.domain.reconciliation import reconcile
 from tarekeep.domain.refunds import refunds as refunds_due
 from tarekeep.domain.statement_staleness import stale_statements
+from tarekeep.domain.unposted_counts import unposted_counts
+from tarekeep.money import format_cents
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,8 @@ class Overview:
             items.append(f"{self.open_disputes} dispute(s) on a statement: statements disputes")
         if self.refundable_cents:
             items.append(
-                f"{self.refundable_cents} cents refundable: reports refunds --as-of {self.as_of}"
+                f"{format_cents(self.refundable_cents)} refundable: "
+                f"reports refunds --as-of {self.as_of}"
             )
         if self.corrections:
             items.append(f"{self.corrections} movement(s) corrected today: reports reversals")
@@ -128,12 +130,13 @@ def overview(connection: sqlite3.Connection, *, as_of: date) -> Overview:
         aged_value_cents=sum(row.value_cents for row in past_window),
         aged_quantity=sum(row.quantity for row in past_window),
         aged_loss_days=window,
-        # The count module decides what "open" means; asking it again here with a
-        # different WHERE clause is how two reports come to disagree.
-        open_counts=len(counts.open_sessions(connection)),
+        open_counts=len(unposted_counts(connection, on=as_of)),
         stale_statements=len(stale_statements(connection)),
         late_changes=len(post_close_changes(connection)),
-        closed_periods=len(periods.listing(connection, include_open=False)),
+        closed_periods=sum(
+            period.period_start <= as_of
+            for period in periods.listing(connection, include_open=False)
+        ),
         open_disputes=statement_disputes.open_count(connection),
         reconciliation_difference_cents=book.difference_cents,
         reconciliation_parties_out=book.parties_out,
@@ -147,9 +150,10 @@ def overview(connection: sqlite3.Connection, *, as_of: date) -> Overview:
             connection.execute(
                 """
                 SELECT COUNT(*) FROM reservations
-                WHERE status = 'open' AND pickup_on <= ?
+                WHERE pickup_on <= :day AND substr(created_at,1,10) <= :day
+                  AND (closed_at IS NULL OR substr(closed_at,1,10) > :day)
                 """,
-                (as_of.isoformat(),),
+                {"day": as_of.isoformat()},
             ).fetchone()[0]
         ),
     )

@@ -32,7 +32,7 @@ def unposted_count_report(
     on = day_or_today(context, as_of_text, field="as-of")
     found = [
         session
-        for session in unposted_counts(context.database.connection)
+        for session in unposted_counts(context.database.connection, on=on)
         if over_days is None or session.age_days(on) >= over_days
     ]
     rows = [

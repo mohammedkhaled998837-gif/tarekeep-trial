@@ -7,13 +7,12 @@ import sys
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_input import read_csv
+from tarekeep.cli.csv_input import read_csv, report_import
 from tarekeep.cli.output import Report, emit, table
 from tarekeep.clock import parse_iso_date
 from tarekeep.domain import count_posting, counts, imports
 from tarekeep.domain.container_types import require_type
 from tarekeep.domain.parties import find_party
-from tarekeep.errors import PartialAnswer
 
 
 @click.group("counts")
@@ -53,20 +52,14 @@ def import_command(context: AppContext, session_id: str, path: str) -> None:
     rows, headers = read_csv(path)
     imports.require_columns(headers, imports.COUNT_COLUMNS, kind="count")
     with context.database.transaction() as connection:
-        outcome = imports.count_rows(connection, actor=signer, session_id=session_id, rows=rows)
-    lines = [
-        f"rows     {outcome.rows}",
-        f"recorded {outcome.created}",
-        f"failed   {outcome.failed}",
-    ]
-    lines.extend(f"line {error.line}: {error.code}: {error.message}" for error in outcome.errors)
-    emit(
-        Report(payload={"import": outcome.payload()}, lines=tuple(lines)),
-        as_json=context.as_json,
-        out=sys.stdout,
-    )
-    if outcome.failed:
-        raise PartialAnswer(f"{outcome.failed} of {outcome.rows} rows were refused")
+        outcome = imports.count_rows(
+            connection,
+            actor=signer,
+            session_id=session_id,
+            rows=rows,
+            recorded_on=context.clock.now().date(),
+        )
+    report_import(context, outcome, count=True)
 
 
 @count_group.command("record")
@@ -84,6 +77,7 @@ def record_command(context: AppContext, session_id: str, type_reference: str, co
             session_id=session_id,
             type_reference=type_reference,
             counted=counted,
+            recorded_on=context.clock.now().date(),
         )
     _show(context, session)
 
@@ -117,14 +111,22 @@ def cancel(context: AppContext, session_id: str, reason: str) -> None:
 @count_group.command("post")
 @click.argument("session_id")
 @click.option("--on", "on_text", default=None, help="Date the variance is booked on.")
+@click.option("--over-promise", help="Issue stock promised to others, with a signed reason.")
 @click.pass_obj
-def post_command(context: AppContext, session_id: str, on_text: str | None) -> None:
+def post_command(
+    context: AppContext, session_id: str, on_text: str | None, over_promise: str | None
+) -> None:
     """Book the variances as movements; needs an actor other than the counter."""
     signer = context.signed_in()
     on = context.clock.now().date() if on_text is None else parse_iso_date(on_text, field="on")
     with context.database.transaction() as connection:
         movements = count_posting.post(
-            connection, context.clock, actor=signer, session_id=session_id, on=on
+            connection,
+            context.clock,
+            actor=signer,
+            session_id=session_id,
+            on=on,
+            over_promise=over_promise,
         )
         session = counts.find(connection, session_id)
     lines = [f"session   {session.id}", f"status    {session.status}"]

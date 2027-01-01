@@ -15,13 +15,14 @@ from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.dates import day_or_today
 from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
-from tarekeep.cli.report_output import finish_report
+from tarekeep.cli.report_output import emit_lines
 from tarekeep.domain import (
     overview,
 )
 from tarekeep.domain.container_types import list_types
 from tarekeep.domain.containers import state_counts
 from tarekeep.domain.pool_balances import balance_at, balances
+from tarekeep.domain.pooled_quarantine import Inspection, inspection_stock
 from tarekeep.domain.reconciliation import reconcile
 from tarekeep.money import format_cents, parse_cents
 from tarekeep.spec.enums import Tracking
@@ -71,38 +72,52 @@ def pool(context: AppContext, out_path: str | None) -> None:
     connection = context.database.connection
     counts = state_counts(connection)
     rows = [(state, str(total)) for state, total in sorted(counts.items())]
-    payload: dict[str, object] = {"states": counts, "pooled": {}}
+    lines = list(table(("SERIAL STATE", "COUNT"), rows))
+    payload: dict[str, object] = {"states": counts}
     pooled: dict[str, dict[str, int]] = {}
+    inspection = inspection_stock(connection, on=context.clock.now().date())
+    roles = dict(connection.execute("SELECT id,role FROM parties"))
     for container_type in list_types(connection):
         if container_type.tracking is not Tracking.POOLED:
             continue
         on_site = balance_at(connection, type_id=container_type.id, party_id=None)
         held = balances(connection, type_id=container_type.id)
-        pooled[container_type.code] = {
+        customers = sum(q for p, q in held if roles.get(p) == "customer")
+        carriers = sum(q for p, q in held if roles.get(p) == "carrier")
+        outside = sum(q for p, q in held if p is not None)
+        waiting = inspection.get(container_type.id, Inspection()).waiting
+        values = {
             "on_site": on_site,
-            "with_parties": sum(quantity for party_id, quantity in held if party_id is not None),
+            "with_customers": customers,
+            "with_carriers": carriers,
+            "quarantine": waiting,
         }
-        rows.append(
-            (
-                f"{container_type.code} on site",
-                str(pooled[container_type.code]["on_site"]),
-            )
-        )
-        rows.append(
-            (
-                f"{container_type.code} with parties",
-                str(pooled[container_type.code]["with_parties"]),
-            )
-        )
+        if outside != customers + carriers:
+            values["with_depots"] = outside - customers - carriers
+        values["total"] = on_site + outside + waiting
+        pooled[container_type.code] = {**values, "with_parties": outside}
+        for label, qty in values.items():
+            rows.append((f"{container_type.code} {label.replace('_', ' ')}", str(qty)))
     payload["pooled"] = pooled
-    finish_report(
-        context,
-        rows=rows,
-        out_path=out_path,
-        headers=("POSITION", "COUNT"),
-        csv_headers=("position", "count"),
-        payload=payload,
-    )
+    if pooled:
+        labels = {
+            "on_site": "YARD",
+            "with_customers": "CUSTOMERS",
+            "with_carriers": "CARRIERS",
+            "quarantine": "QUARANTINE",
+        }
+        if any("with_depots" in item for item in pooled.values()):
+            labels["with_depots"] = "OTHER DEPOTS"
+        labels["total"] = "OWNED"
+        positions = [
+            (code, *(str(item.get(k, 0)) for k in labels)) for code, item in pooled.items()
+        ]
+        lines.extend(table(("POOLED", *labels.values()), positions))
+    if out_path is not None:
+        target = write_csv(out_path, headers=("position", "count"), rows=rows)
+        payload["written"] = str(target)
+        lines.append(f"wrote {len(rows)} row(s) to {target}")
+    emit_lines(context, payload, lines)
 
 
 @reports.command("reconciliation")

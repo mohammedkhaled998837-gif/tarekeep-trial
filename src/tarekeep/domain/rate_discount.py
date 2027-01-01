@@ -65,7 +65,7 @@ def rate_discounts(connection: sqlite3.Connection, *, on: date) -> tuple[RateDis
         for row in connection.execute("SELECT t.id, t.code FROM container_types AS t").fetchall()
     }
     rates = list_rates(connection)
-    totals: dict[tuple[str, str, str], list[int]] = {}
+    totals: dict[tuple[str, str, str, int, int], int] = {}
     for holding in outstanding_as_of(connection, on=on):
         rate_cents = holding.rate_cents
         quantity = holding.quantity_outstanding
@@ -75,19 +75,18 @@ def rate_discounts(connection: sqlite3.Connection, *, on: date) -> tuple[RateDis
         listed = rate_on(rates.get(holding.type_id), issued_on)
         if listed is None or rate_cents >= listed:
             continue
-        key = (str(code), str(name), str(type_code))
-        bucket = totals.setdefault(key, [0, rate_cents, listed])
-        bucket[0] += quantity
+        key = (str(code), str(name), str(type_code), rate_cents, listed)
+        totals[key] = totals.get(key, 0) + quantity
     out = [
         RateDiscount(
             party_code=code,
             party_name=name,
             type_code=type_code,
-            quantity=bucket[0],
-            rate_cents=bucket[1],
-            list_cents=bucket[2],
+            quantity=qty,
+            rate_cents=rate,
+            list_cents=listed,
         )
-        for (code, name, type_code), bucket in totals.items()
+        for (code, name, type_code, rate, listed), qty in totals.items()
     ]
     out.sort(key=lambda item: (-item.gap_cents, item.party_code, item.type_code))
     return tuple(out)

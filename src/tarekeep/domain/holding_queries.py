@@ -13,6 +13,7 @@ from typing import Any
 
 from tarekeep.clock import parse_iso_date, to_iso_date
 from tarekeep.domain.holding_types import Holding
+from tarekeep.domain.pooled_quarantine import inspection_stock
 from tarekeep.spec.enums import Tracking
 
 
@@ -190,12 +191,12 @@ def pool_on_site_as_of(connection: sqlite3.Connection, *, on: date) -> dict[str,
         """
         SELECT m.type_id AS type_id,
                SUM(CASE
-                   WHEN m.kind IN ('intake', 'return', 'release') THEN m.quantity
+                   WHEN m.kind IN ('intake', 'return') THEN m.quantity
                    WHEN m.kind = 'issue' AND EXISTS (
                        SELECT 1 FROM movements AS lost
                        WHERE lost.id = m.reverses_movement_id AND lost.kind = 'loss'
                    ) THEN 0
-                   WHEN m.kind IN ('issue', 'scrap') THEN -m.quantity
+                   WHEN m.kind = 'issue' THEN -m.quantity
                    WHEN m.kind = 'adjust' THEN m.adjust_delta
                    ELSE 0
                END) AS quantity
@@ -206,7 +207,10 @@ def pool_on_site_as_of(connection: sqlite3.Connection, *, on: date) -> dict[str,
         """,
         {"on": to_iso_date(on), "pooled": Tracking.POOLED.value},
     ).fetchall()
-    return {str(row["type_id"]): int(row["quantity"]) for row in rows}
+    site = {str(row["type_id"]): int(row["quantity"]) for row in rows}
+    for type_id, item in inspection_stock(connection, on=on).items():
+        site[type_id] = site.get(type_id, 0) + item.yard_delta
+    return site
 
 
 # The last docket on the requested day determines both the state and the holder.

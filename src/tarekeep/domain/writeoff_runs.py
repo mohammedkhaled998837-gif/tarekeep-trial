@@ -47,6 +47,7 @@ def writeoff_runs(connection: sqlite3.Connection) -> tuple[WriteoffRun, ...]:
                r.quantity, r.value_cents, a.name
         FROM aged_loss_runs AS r
         JOIN actors AS a ON a.id = r.actor_id
+        WHERE r.dry_run=0
         ORDER BY r.as_of DESC, r.id DESC
         """
     ).fetchall()

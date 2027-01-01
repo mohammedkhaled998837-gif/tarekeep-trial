@@ -56,7 +56,7 @@ def writeoff_run_note(
         """
         SELECT id, as_of, threshold_days, holdings_touched, quantity, value_cents, dry_run
         FROM aged_loss_runs
-        WHERE as_of >= :since AND as_of <= :until
+        WHERE dry_run=0 AND as_of >= :since AND as_of <= :until
         ORDER BY as_of, id
         """,
         {"since": to_iso_date(since), "until": to_iso_date(until)},

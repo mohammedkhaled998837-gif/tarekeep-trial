@@ -85,6 +85,9 @@ def depot(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Path:
     capsys.readouterr()
     assert run(db, "--json", "reservations", "list", "--party", "GOOD") == 0
     good = json.loads(capsys.readouterr().out)["reservations"][0]["id"]
+    assert (
+        run(db, "movements", "issue", "--party", "GOOD", "--type", "CRATE", "--quantity", "4") == 0
+    )
     assert run(db, "reservations", "fulfil", good) == 0
     capsys.readouterr()
     assert run(db, "--json", "reservations", "list", "--party", "SLOW") == 0

@@ -32,6 +32,7 @@ class PromiseOutcome:
     party_code: str
     promised: int
     kept: int
+    by_hand: int
     broken: int
     dropped: int
     still_open: int
@@ -53,6 +54,7 @@ class PromiseOutcome:
             "party_code": self.party_code,
             "promised": self.promised,
             "kept": self.kept,
+            "by_hand": self.by_hand,
             "broken": self.broken,
             "dropped": self.dropped,
             "still_open": self.still_open,
@@ -68,7 +70,8 @@ def outcomes(
         """
         SELECT p.id AS party_id, p.code AS party_code,
                COALESCE(SUM(r.quantity), 0) AS promised,
-               COALESCE(SUM(CASE WHEN r.status = :kept THEN r.quantity ELSE 0 END), 0) AS kept,
+               SUM(CASE WHEN r.status=:kept AND r.by_hand=0 THEN r.quantity ELSE 0 END) AS kept,
+               SUM(r.by_hand*r.quantity) AS by_hand,
                COALESCE(SUM(CASE WHEN r.status = :broken THEN r.quantity ELSE 0 END), 0) AS broken,
                COALESCE(SUM(CASE WHEN r.status = :dropped THEN r.quantity ELSE 0 END), 0)
                    AS dropped,
@@ -95,6 +98,7 @@ def outcomes(
             party_code=str(row["party_code"]),
             promised=int(row["promised"]),
             kept=int(row["kept"]),
+            by_hand=int(row["by_hand"]),
             broken=int(row["broken"]),
             dropped=int(row["dropped"]),
             still_open=int(row["still_open"]),
@@ -110,6 +114,7 @@ class PromiseDay:
     day: date
     promised: int
     kept: int
+    by_hand: int
     broken: int
     dropped: int
     still_open: int
@@ -125,6 +130,7 @@ class PromiseDay:
             "day": self.day.isoformat(),
             "promised": self.promised,
             "kept": self.kept,
+            "by_hand": self.by_hand,
             "broken": self.broken,
             "dropped": self.dropped,
             "still_open": self.still_open,
@@ -144,7 +150,8 @@ def by_day(
         """
         SELECT r.pickup_on AS day,
                COALESCE(SUM(r.quantity), 0) AS promised,
-               COALESCE(SUM(CASE WHEN r.status = :kept THEN r.quantity ELSE 0 END), 0) AS kept,
+               SUM(CASE WHEN r.status=:kept AND r.by_hand=0 THEN r.quantity ELSE 0 END) AS kept,
+               SUM(r.by_hand*r.quantity) AS by_hand,
                COALESCE(SUM(CASE WHEN r.status = :broken THEN r.quantity ELSE 0 END), 0) AS broken,
                COALESCE(SUM(CASE WHEN r.status = :dropped THEN r.quantity ELSE 0 END), 0)
                    AS dropped,
@@ -169,6 +176,7 @@ def by_day(
             day=date.fromisoformat(str(row["day"])),
             promised=int(row["promised"]),
             kept=int(row["kept"]),
+            by_hand=int(row["by_hand"]),
             broken=int(row["broken"]),
             dropped=int(row["dropped"]),
             still_open=int(row["still_open"]),
@@ -189,6 +197,7 @@ def totals(rows: list[PromiseOutcome]) -> PromiseOutcome:
         party_code="all",
         promised=promised,
         kept=kept,
+        by_hand=sum(row.by_hand for row in rows),
         broken=broken,
         dropped=dropped,
         still_open=still_open,

@@ -12,7 +12,6 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
-from tarekeep.clock import to_iso_date
 from tarekeep.domain.letter_render import (
     detail_list,
     heading_line,
@@ -20,7 +19,7 @@ from tarekeep.domain.letter_render import (
     paragraph,
     rows_table,
 )
-from tarekeep.domain.rate_lookup import list_rates, rate_on
+from tarekeep.domain.losses import loss_reading
 from tarekeep.money import format_cents
 
 HOW = {"loss": "lost", "damage": "damaged", "scrap": "scrapped"}
@@ -36,10 +35,7 @@ class WrittenOff:
     quantity: int
     rate_cents: int
 
-    @property
-    def value_cents(self) -> int:
-        """What the deposit on this quantity came to."""
-        return self.rate_cents * self.quantity
+    value_cents: int
 
     def payload(self) -> dict[str, object]:
         """The row as the JSON surface shows it."""
@@ -63,28 +59,16 @@ def loss_notice(
     until: date,
 ) -> tuple[str, tuple[WrittenOff, ...]]:
     """The notice for one customer's period, and the movements it names."""
-    rates = list_rates(connection)
-    rows = connection.execute(
-        """
-        SELECT m.occurred_on, t.code, t.id, m.kind, m.quantity
-        FROM movements AS m
-        JOIN container_types AS t ON t.id = m.type_id
-        WHERE m.from_party_id = :party
-          AND m.kind IN ('loss', 'damage', 'scrap')
-          AND m.occurred_on >= :since AND m.occurred_on <= :until
-        ORDER BY m.occurred_on, t.code
-        """,
-        {"party": party_id, "since": to_iso_date(since), "until": to_iso_date(until)},
-    ).fetchall()
     lines = tuple(
         WrittenOff(
-            on=date.fromisoformat(str(row[0])),
-            type_code=str(row[1]),
-            kind=str(row[3]),
-            quantity=int(row[4]),
-            rate_cents=rate_on(rates.get(str(row[2])), date.fromisoformat(str(row[0]))),
+            on=date.fromisoformat(row["occurred_on"]),
+            type_code=row["type_code"],
+            kind=row["kind"],
+            quantity=row["units"],
+            rate_cents=row["rate"],
+            value_cents=row["amount"],
         )
-        for row in rows
+        for row in loss_reading(connection, party_id=party_id, since=since, until=until)
     )
     total = sum(item.value_cents for item in lines)
     body: list[str] = [
@@ -94,13 +78,13 @@ def loss_notice(
             [
                 ("From", since.isoformat()),
                 ("To", until.isoformat()),
-                ("Containers", str(sum(item.quantity for item in lines))),
-                ("Deposit charged", format_cents(total)),
+                ("Containers", str(sum(item.quantity for item in lines if item.kind == "loss"))),
+                ("Deposit credited" if total < 0 else "Deposit charged", format_cents(abs(total))),
             ]
         ),
         paragraph(
-            "These are the containers of ours that came back damaged, were lost or were scrapped, "
-            "and what the deposit on them came to. The same charge is on your statement."
+            "Lost containers forfeit their original deposit. Damaged containers are uncharged. "
+            "Negative amounts restore deposits for earlier losses."
         ),
     ]
     if lines:

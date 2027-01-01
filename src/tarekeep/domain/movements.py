@@ -100,6 +100,7 @@ def issue(
     reference: str | None = None,
     allow_duplicate: bool = False,
     note: str | None = None,
+    over_promise: str | None = None,
     reservation_reference: str | None = None,
     over_cap: str | None = None,
 ) -> Movement:
@@ -167,6 +168,7 @@ def issue(
         occurred_on=occurred_on,
         reference=reference,
         note=note,
+        over_promise=over_promise,
         over_cap_note=over_cap,
         over_cap_by=actor.id if over_cap is not None else None,
     )
@@ -193,6 +195,7 @@ def issue(
             clock,
             actor=actor,
             reference=reservation_reference,
+            note=note,
             party_id=party.id,
             type_id=target.container_type.id,
             quantity=target.quantity,

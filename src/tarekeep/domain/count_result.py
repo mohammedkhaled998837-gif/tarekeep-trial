@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import parse_iso_date
+from tarekeep.domain.count_value import count_prices
 from tarekeep.domain.counts import CLOSED, POSTED, find
 from tarekeep.domain.letter_render import (
     detail_list,
@@ -21,7 +22,6 @@ from tarekeep.domain.letter_render import (
     paragraph,
     rows_table,
 )
-from tarekeep.domain.rate_lookup import list_rates, rate_on
 from tarekeep.errors import InputError
 from tarekeep.money import format_cents
 
@@ -33,7 +33,8 @@ class CountResultLine:
     type_code: str
     expected: int
     counted: int | None
-    rate_cents: int = 0
+    rate_cents: int | None = 0
+    priced_value: int = 0
 
     @property
     def variance(self) -> int | None:
@@ -58,7 +59,7 @@ class CountResultLine:
         """What the difference came to in deposit: short is owed, long is owed back."""
         if self.variance is None:
             return 0
-        return self.variance * self.rate_cents
+        return self.priced_value
 
 
 def count_result(
@@ -98,16 +99,28 @@ def count_result(
         if column:
             priced_on = parse_iso_date(str(column)[:10], field="count day")
             break
-    rates = list_rates(connection)
-    lines = tuple(
-        CountResultLine(
-            type_code=codes.get(line.type_id, line.type_id),
-            expected=line.expected_quantity,
-            counted=line.counted_quantity,
-            rate_cents=rate_on(rates.get(line.type_id), priced_on),
+    results = []
+    for line in session.lines:
+        prices = count_prices(
+            connection,
+            session_id=session.id,
+            type_id=line.type_id,
+            party_id=session.location_party_id,
+            variance=line.variance_quantity or 0,
+            on=priced_on,
+            posted=session.status == POSTED,
         )
-        for line in session.lines
-    )
+        rates = {rate for _, rate in prices}
+        results.append(
+            CountResultLine(
+                type_code=codes.get(line.type_id, line.type_id),
+                expected=line.expected_quantity,
+                counted=line.counted_quantity,
+                rate_cents=next(iter(rates)) if len(rates) == 1 else None,
+                priced_value=sum(q * r for q, r in prices),
+            )
+        )
+    lines = tuple(results)
     short = sum(item.variance for item in lines if item.variance is not None and item.variance < 0)
     body: list[str] = [
         paragraph(f"{party_name} ({party_code})"),
@@ -120,7 +133,9 @@ def count_result(
                 ("Containers expected", str(sum(item.expected for item in lines))),
                 ("Short against the ledger", str(abs(short))),
                 (
-                    "Deposit behind the difference",
+                    "Deposit behind the difference"
+                    if session.status == POSTED
+                    else "Deposit behind the difference (estimate)",
                     format_cents(sum(item.value_cents for item in lines)),
                 ),
             ]

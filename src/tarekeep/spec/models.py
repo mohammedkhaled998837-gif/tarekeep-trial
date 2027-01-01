@@ -251,6 +251,8 @@ class Reservation:
     note: str | None = None
     closed_at: datetime | None = None
     close_note: str | None = None
+    movement_id: str | None = None
+    by_hand: bool = False
 
     def payload(self) -> dict[str, Any]:
         return {
@@ -264,6 +266,8 @@ class Reservation:
             "note": self.note,
             "closed_at": None if self.closed_at is None else to_timestamp(self.closed_at),
             "close_note": self.close_note,
+            "movement_id": self.movement_id,
+            "by_hand": self.by_hand,
         }
 
 

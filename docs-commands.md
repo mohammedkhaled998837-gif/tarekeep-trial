@@ -142,6 +142,7 @@ the parser does not know is a promise the tool cannot keep.
 - `tarekeep parties tag` - Put one or more labels on a customer.
 - `tarekeep parties tags` - The labels on one customer, or every label in use with how many carry it.
 - `tarekeep parties untag` - Take one or more labels off a customer.
+- `tarekeep parties withdraw-rate` - Withdraw a future agreed deposit price before any lot uses it.
 
 ## periods
 
@@ -318,7 +319,7 @@ the parser does not know is a promise the tool cannot keep.
 - `tarekeep reservations capacity` - On-site, promised and free for each container type.
 - `tarekeep reservations expire` - Write down every promise whose expiry day has gone by.
 - `tarekeep reservations extend` - Push the day a promise stands, on a promise still open.
-- `tarekeep reservations fulfil` - Mark a promise kept: the containers went out on the day.
+- `tarekeep reservations fulfil` - Link a promise to a single matching issue or close it by hand.
 - `tarekeep reservations list` - Promises that still stand, soonest pickup first.
 - `tarekeep reservations show` - Show one promise by id or number.
 
@@ -333,7 +334,7 @@ the parser does not know is a promise the tool cannot keep.
 - `tarekeep statements disputes` - Claims that a statement is wrong, newest first.
 - `tarekeep statements export` - Export every issued statement line in a period as CSV for accounting.
 - `tarekeep statements generate` - Issue a statement for a period, refusing one that overlaps another.
-- `tarekeep statements generate-all` - Issue a statement for every trading party, skipping the ones already covered.
+- `tarekeep statements generate-all` - Issue a statement for every active customer, skipping the ones already covered.
 - `tarekeep statements list` - List the statements issued to one party.
 - `tarekeep statements render` - Write one statement as a self-contained HTML page for a customer.
 - `tarekeep statements render-all` - Render every issued statement in a period as one document.
@@ -355,3 +356,4 @@ the parser does not know is a promise the tool cannot keep.
 - `tarekeep types restore` - Put a retired type back into service.
 - `tarekeep types retire` - Stop issuing a type that has nothing left in circulation.
 - `tarekeep types show` - Show one container type.
+- `tarekeep types withdraw-rate` - Withdraw a future deposit price before any lot uses it.

@@ -1,9 +1,9 @@
 """Bulk import of master data from rows read out of a file.
 
 Rows arrive already parsed; this module decides what is valid and what is not.
-Each row is its own savepoint inside the caller's transaction, so one bad row
-leaves the good ones in place and the run reports exactly which rows failed and
-why. Nothing is guessed: a missing column, an unknown role or a duplicate code
+Row savepoints let validation continue after a refusal. The outer savepoint
+keeps the file atomic, including identifiers, balances and audit events.
+A missing column, an unknown role or a duplicate code
 is a row error, not a silent skip.
 """
 
@@ -81,29 +81,36 @@ def _run_rows(
     rows: Iterable[Mapping[str, str]],
     handler: Callable[[int, Mapping[str, str]], None],
 ) -> ImportOutcome:
-    """Run one handler per row, each in its own savepoint.
-
-    Every importer needs the same three things: a line number to blame, a
-    savepoint so a refused row leaves the accepted ones in place, and a count of
-    both. Keeping that in one place is what makes "line 4 was refused" mean the
-    same thing in every import.
-    """
-    created = 0
+    """Check every row against earlier accepted rows, then accept the entire file or none."""
     errors: list[RowError] = []
     total = 0
-    for line, row in enumerate(rows, start=2):
-        total += 1
-        connection.execute("SAVEPOINT import_row")
-        try:
-            handler(line, row)
-        except TarekeepError as error:
-            connection.execute("ROLLBACK TO SAVEPOINT import_row")
-            errors.append(RowError(line=line, code=error.code, message=error.message))
-        else:
-            created += 1
-        finally:
-            connection.execute("RELEASE SAVEPOINT import_row")
-    return ImportOutcome(rows=total, created=created, errors=tuple(errors))
+    connection.execute("SAVEPOINT import_file")
+    try:
+        for total, row in enumerate(rows, start=1):
+            line = getattr(row, "source_line", total + 1)
+            connection.execute("SAVEPOINT import_row")
+            try:
+                if "" in row:
+                    raise InputError("more cells than column headings", code="import.extra_cell")
+                handler(line, row)
+            except TarekeepError as error:
+                connection.execute("ROLLBACK TO SAVEPOINT import_row")
+                errors.append(RowError(line=line, code=error.code, message=error.message))
+            except sqlite3.IntegrityError:
+                connection.execute("ROLLBACK TO SAVEPOINT import_row")
+                errors.append(
+                    RowError(line, "import.conflict", "row conflicts with a ledger entry")
+                )
+            finally:
+                connection.execute("RELEASE SAVEPOINT import_row")
+        if errors:
+            connection.execute("ROLLBACK TO SAVEPOINT import_file")
+    except Exception:
+        connection.execute("ROLLBACK TO SAVEPOINT import_file")
+        raise
+    finally:
+        connection.execute("RELEASE SAVEPOINT import_file")
+    return ImportOutcome(rows=total, created=0 if errors else total, errors=tuple(errors))
 
 
 def parties(
@@ -163,6 +170,18 @@ def _value(row: Mapping[str, str], column: str) -> str:
             column=column,
         )
     return raw
+
+
+def _integer(row: Mapping[str, str], column: str) -> int:
+    try:
+        value = int(_value(row, column))
+    except ValueError as error:
+        raise InputError(
+            f"{column} must be a whole number", code="import.invalid_number"
+        ) from error
+    if abs(value) > 2**63 - 1:
+        raise InputError(f"{column} is beyond the supported range", code="import.invalid_number")
+    return value
 
 
 def _role(row: Mapping[str, str]) -> PartyRole:
@@ -253,7 +272,7 @@ def _import_movement(
     occurred_on = parse_iso_date(_value(row, "occurred_on"), field="occurred_on")
     party = (row.get("party") or "").strip()
     serials = tuple(part.strip() for part in (row.get("serials") or "").split(";") if part.strip())
-    quantity = int(_value(row, "quantity")) if (row.get("quantity") or "").strip() else None
+    quantity = _integer(row, "quantity") if (row.get("quantity") or "").strip() else None
     if kind == "intake":
         if party:
             raise InputError(
@@ -299,6 +318,7 @@ def count_rows(
     *,
     actor: Actor,
     session_id: str,
+    recorded_on: date | None = None,
     rows: Iterable[Mapping[str, str]],
 ) -> ImportOutcome:
     """Fill a count session from ``type,counted`` rows.
@@ -326,7 +346,8 @@ def count_rows(
             actor=actor,
             session_id=session_id,
             type_reference=reference,
-            counted=int(_value(row, "counted")),
+            counted=_integer(row, "counted"),
+            recorded_on=recorded_on,
         )
 
     return _run_rows(connection, rows, handler)

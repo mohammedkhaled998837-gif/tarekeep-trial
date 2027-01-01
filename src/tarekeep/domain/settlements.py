@@ -109,15 +109,16 @@ def _require_payable(
         # Without a receipt number, the same amount on the same day is the only sign.
         existing = connection.execute(
             f"""SELECT id FROM settlements AS s
-                WHERE party_id = ? AND kind = ? AND amount_cents = ?
-                  AND CASE WHEN ? = '' THEN COALESCE(trim(reference), '') = '' AND occurred_on = ?
+                WHERE party_id = ? AND kind = ?
+                  AND CASE WHEN ? = '' THEN amount_cents=? AND COALESCE(trim(reference), '') = ''
+                      AND occurred_on = ?
                            ELSE trim(reference) = ? END
                   AND {live_settlement("s")} ORDER BY id LIMIT 1""",
             (
                 party.id,
                 kind,
-                amount_cents,
                 reference or "",
+                amount_cents,
                 to_iso_date(occurred_on),
                 reference or "",
             ),
@@ -145,7 +146,8 @@ def _check_refund(
     refundable = max(0, min(dated.difference_cents, current.difference_cents))
     if amount > held:
         raise RuleViolation(
-            f"{party.code} has {held} cent(s) of deposit held, so {amount} cannot be handed back. "
+            f"{party.code} has {format_cents(held)} of deposit held, "
+            f"so {format_cents(amount)} cannot be handed back. "
             f"Check parties settlements {party.code} and reports refunds --party {party.code}.",
             code="settlement.refund_exceeds_held",
             party=party.code,
@@ -155,7 +157,7 @@ def _check_refund(
         )
     if amount > refundable and not (note and note.strip()):
         raise RuleViolation(
-            f"{party.code} has {refundable} cent(s) refundable. "
+            f"{party.code} has {format_cents(refundable)} refundable. "
             "Use --note to record why more is being returned.",
             code="settlement.refund_exceeds_refundable",
             party=party.code,

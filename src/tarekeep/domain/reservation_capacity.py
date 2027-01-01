@@ -13,8 +13,11 @@ from datetime import date
 from typing import Any
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.permissions import require_capability
 from tarekeep.domain.pool_balances import total_on_site
-from tarekeep.spec.enums import ReservationStatus
+from tarekeep.errors import RuleViolation
+from tarekeep.spec.enums import Capability, ReservationStatus
+from tarekeep.spec.models import Actor
 
 
 def reserved_quantity(
@@ -95,3 +98,38 @@ def capacity(
             }
         )
     return result
+
+
+def protect_promises(
+    connection: sqlite3.Connection,
+    *,
+    actor: Actor,
+    party_id: str,
+    type_id: str,
+    quantity: int,
+    today: date,
+    reason: str | None,
+) -> None:
+    """Protect other customers' outstanding orders against any new issue from the yard."""
+    rows = connection.execute(
+        """SELECT r.id,p.code,r.quantity FROM reservations r JOIN parties p ON p.id=r.party_id
+           WHERE r.type_id=? AND r.party_id<>? AND r.status='open' AND r.expires_on>=?
+           ORDER BY r.pickup_on,r.id""",
+        (type_id, party_id, today.isoformat()),
+    ).fetchall()
+    if not rows:
+        return
+    left = total_on_site(connection, type_id=type_id) - quantity
+    promised = sum(row[2] for row in rows)
+    if 0 <= left < promised:
+        if not reason:
+            orders = ", ".join(f"{rid} {code} ({qty})" for rid, code, qty in rows)
+            raise RuleViolation(
+                f"only {left} would remain, {promised} promised to {orders}. "
+                'Use --over-promise "reason" to proceed.',
+                code="reservation.stock_promised",
+                remaining=left,
+                promised=promised,
+                reservations=[r[0] for r in rows],
+            )
+        require_capability(actor, Capability.MANAGE_MASTER_DATA)

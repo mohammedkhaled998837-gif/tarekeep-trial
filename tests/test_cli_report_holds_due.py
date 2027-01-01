@@ -112,6 +112,10 @@ def test_a_hold_kept_since_is_not_on_an_earlier_list(
     """The list is drawn for its day: a promise kept later was still waiting then."""
     assert run(depot, "--json", "reports", "holds-due") == 0
     soon = json.loads(capsys.readouterr().out)["holds"][1]["reservation"]
+    assert (
+        run(depot, "movements", "issue", "--party", "SOON", "--type", "CRATE", "--quantity", "4")
+        == 0
+    )
     assert run(depot, "reservations", "fulfil", soon) == 0
     capsys.readouterr()
     assert run(depot, "--json", "reports", "holds-due", "--as-of", "2026-12-26") == 0

@@ -23,6 +23,7 @@ class PartyPromises:
     party_name: str
     promised: int
     kept: int
+    by_hand: int
     dropped: int
     lapsed: int
 
@@ -38,6 +39,7 @@ class PartyPromises:
             "name": self.party_name,
             "promised": self.promised,
             "kept": self.kept,
+            "by_hand": self.by_hand,
             "dropped": self.dropped,
             "lapsed": self.lapsed,
             "share_kept": round(self.share_kept, 4),
@@ -51,9 +53,9 @@ def promises_by_party(
     rows = connection.execute(
         """
         SELECT p.code, p.name, COUNT(*),
-               COALESCE(SUM(CASE WHEN r.status = 'fulfilled' THEN 1 ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN r.status = 'fulfilled' AND r.by_hand=0 THEN 1 ELSE 0 END), 0),
                COALESCE(SUM(CASE WHEN r.status = 'cancelled' THEN 1 ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN r.status = 'expired' THEN 1 ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN r.status = 'expired' THEN 1 ELSE 0 END), 0),SUM(r.by_hand)
         FROM reservations AS r
         JOIN parties AS p ON p.id = r.party_id
         WHERE r.pickup_on >= :since AND r.pickup_on <= :until
@@ -67,6 +69,7 @@ def promises_by_party(
             party_code=str(row[0]),
             party_name=str(row[1]),
             promised=int(row[2]),
+            by_hand=int(row[6]),
             kept=int(row[3]),
             dropped=int(row[4]),
             lapsed=int(row[5]),

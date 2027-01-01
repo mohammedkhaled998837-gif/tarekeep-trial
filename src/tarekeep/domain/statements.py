@@ -220,7 +220,7 @@ def generate_for_all(
     created: list[str] = []
     skipped: list[tuple[str, str]] = []
     failed: list[tuple[str, str]] = []
-    for party in list_parties(connection, tag=tag):
+    for party in list_parties(connection, tag=tag, role=PartyRole.CUSTOMER):
         connection.execute("SAVEPOINT statement_batch")
         try:
             statement = generate(

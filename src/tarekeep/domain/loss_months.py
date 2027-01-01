@@ -14,7 +14,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
-from tarekeep.domain.losses import losses
+from tarekeep.domain.losses import Totals, group_losses, loss_reading
 from tarekeep.domain.months import recent_months
 
 
@@ -24,6 +24,9 @@ class LossMonth:
 
     month: str
     movements: int
+    lost: int
+    damaged: int
+    scrapped: int
     quantity: int
     value_cents: int
 
@@ -33,6 +36,9 @@ class LossMonth:
             "month": self.month,
             "movements": self.movements,
             "quantity": self.quantity,
+            "lost": self.lost,
+            "damaged": self.damaged,
+            "scrapped": self.scrapped,
             "value_cents": self.value_cents,
         }
 
@@ -42,13 +48,18 @@ def loss_months(
 ) -> tuple[LossMonth, ...]:
     """Each of the last ``months`` months, newest first, with what it lost."""
     found: list[LossMonth] = []
-    for label, start, end in recent_months(until, months=months):
-        reading = losses(connection, period_start=start, period_end=end)
+    window = list(recent_months(until, months=months))
+    groups = group_losses(loss_reading(connection, since=window[-1][1], until=until), "month")
+    for label, _, _ in window:
+        reading = groups.get((label,), Totals())
         found.append(
             LossMonth(
                 month=label,
-                movements=sum(row.movements for row in reading.rows),
-                quantity=reading.quantity,
+                lost=reading.lost,
+                damaged=reading.damaged,
+                scrapped=reading.scrapped,
+                movements=reading.entries,
+                quantity=reading.lost + reading.scrapped,
                 value_cents=reading.value_cents,
             )
         )

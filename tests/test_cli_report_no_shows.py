@@ -114,6 +114,10 @@ def test_a_collected_promise_leaves_the_list(
 ) -> None:
     assert run(depot, "--json", "reservations", "list", "--party", "ACME") == 0
     reservation = json.loads(capsys.readouterr().out)["reservations"][0]["id"]
+    assert (
+        run(depot, "movements", "issue", "--party", "ACME", "--type", "CRATE", "--quantity", "10")
+        == 0
+    )
     assert run(depot, "reservations", "fulfil", reservation) == 0
     capsys.readouterr()
     assert run(depot, "reports", "no-shows") == 0

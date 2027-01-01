@@ -50,24 +50,6 @@ def quarantine_note(
     on: date,
 ) -> tuple[str, tuple[QuarantineLine, ...]]:
     """The note for one customer, and the containers it names."""
-    held = {
-        str(row[0])
-        for row in connection.execute(
-            "SELECT id FROM containers WHERE holder_party_id = :party", {"party": party_id}
-        ).fetchall()
-    }
-    held |= {
-        str(row[0])
-        for row in connection.execute(
-            """
-            SELECT DISTINCT mc.container_id
-            FROM movements AS m
-            JOIN movement_containers AS mc ON mc.movement_id = m.id
-            WHERE m.kind = 'damage' AND m.from_party_id = :party AND m.occurred_on <= :on
-            """,
-            {"party": party_id, "on": on.isoformat()},
-        ).fetchall()
-    }
     lines = tuple(
         QuarantineLine(
             serial=item.serial,
@@ -76,7 +58,7 @@ def quarantine_note(
             days_waiting=item.days_waiting,
         )
         for item in waiting(connection, as_of=on)
-        if item.container_id in held
+        if item.from_party_id == party_id
     )
     oldest = lines[0] if lines else None
     body: list[str] = [
@@ -91,7 +73,7 @@ def quarantine_note(
         ),
         paragraph(
             "These came back damaged and are with us for inspection. "
-            "The deposit on them stays on your account until we have looked at each one."
+            "Their original deposits were released on return. There is no loss charge."
         ),
     ]
     if lines:

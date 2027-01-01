@@ -15,6 +15,7 @@ from datetime import date
 
 from tarekeep.clock import to_iso_date
 from tarekeep.domain.holding_queries import SERIAL_STATES
+from tarekeep.domain.pooled_quarantine import inspection_stock
 from tarekeep.domain.rate_lookup import list_rates, rate_on
 from tarekeep.spec.enums import ContainerState, MovementKind
 
@@ -40,6 +41,7 @@ class QuarantinedContainer:
     since: date
     days_waiting: int
     value_cents: int
+    from_party_id: str | None = None
 
 
 def waiting(connection: sqlite3.Connection, *, as_of: date) -> list[QuarantinedContainer]:
@@ -51,7 +53,7 @@ def waiting(connection: sqlite3.Connection, *, as_of: date) -> list[QuarantinedC
     rows = connection.execute(
         f"""
         SELECT c.id AS container_id, c.serial, t.id AS type_id, t.code AS type_code,
-               m.occurred_on AS since,
+               m.occurred_on AS since,m.from_party_id,
                CAST(julianday(:as_of) - julianday(m.occurred_on) AS INTEGER) AS days_waiting
         FROM ({SERIAL_STATES}) AS c
         JOIN container_types AS t ON t.id = c.type_id
@@ -73,6 +75,7 @@ def waiting(connection: sqlite3.Connection, *, as_of: date) -> list[QuarantinedC
             serial=str(row["serial"]),
             type_code=str(row["type_code"]),
             since=date.fromisoformat(str(row["since"])),
+            from_party_id=row["from_party_id"],
             days_waiting=int(row["days_waiting"]),
             value_cents=deposit_on(rates, str(row["type_id"]), as_of),
         )
@@ -91,37 +94,21 @@ class PooledWaiting:
 
 
 def pooled_waiting(connection: sqlite3.Connection, *, as_of: date) -> list[PooledWaiting]:
-    """Damaged less released less scrapped, per pooled type, oldest damage first.
+    """Damaged less released less scrapped, per pooled type, in code order.
 
     A pooled type has no per-container state to read, so what is waiting for
     inspection is the difference between the damage recorded and the two movements
     that take a damaged container out of quarantine.
     """
-    rows = connection.execute(
-        """
-        SELECT t.id AS type_id, t.code AS type_code,
-               COALESCE(SUM(CASE WHEN m.kind = 'damage' THEN m.quantity ELSE 0 END), 0)
-             - COALESCE(SUM(CASE WHEN m.kind IN ('release', 'scrap') THEN m.quantity ELSE 0 END), 0)
-                   AS quantity
-        FROM container_types AS t
-        JOIN movements AS m ON m.type_id = t.id
-        WHERE t.tracking = 'pooled' AND m.occurred_on <= :as_of
-          AND m.kind IN ('damage', 'release', 'scrap')
-        GROUP BY t.id, t.code
-        HAVING COALESCE(SUM(CASE WHEN m.kind = 'damage' THEN m.quantity ELSE 0 END), 0)
-             - COALESCE(SUM(CASE WHEN m.kind IN ('release', 'scrap') THEN m.quantity ELSE 0 END), 0)
-             > 0
-        ORDER BY t.code
-        """,
-        {"as_of": to_iso_date(as_of)},
-    ).fetchall()
+    stock = inspection_stock(connection, on=as_of)
     rates = list_rates(connection)
     return [
         PooledWaiting(
-            type_id=str(row["type_id"]),
-            type_code=str(row["type_code"]),
-            quantity=int(row["quantity"]),
-            value_cents=int(row["quantity"]) * deposit_on(rates, str(row["type_id"]), as_of),
+            type_id=type_id,
+            type_code=code,
+            quantity=stock[type_id].waiting,
+            value_cents=stock[type_id].waiting * deposit_on(rates, type_id, as_of),
         )
-        for row in rows
+        for type_id, code in connection.execute("SELECT id,code FROM container_types ORDER BY code")
+        if type_id in stock and stock[type_id].waiting > 0
     ]

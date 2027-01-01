@@ -48,14 +48,15 @@ def pickup_accuracy(
     """Every customer whose promise was kept in the period, the latest first."""
     rows = connection.execute(
         """
-        SELECT p.code, p.name, COUNT(*),
-               COALESCE(SUM(CASE WHEN date(r.closed_at) = r.pickup_on THEN 1 ELSE 0 END), 0),
-               COALESCE(SUM(CAST(julianday(date(r.closed_at)) - julianday(r.pickup_on)
-                                AS INTEGER)), 0)
-        FROM reservations AS r
-        JOIN parties AS p ON p.id = r.party_id
-        WHERE r.status = 'fulfilled'
-          AND date(r.closed_at) >= :since AND date(r.closed_at) <= :until
+        WITH pickups AS (
+            SELECT r.party_id,r.pickup_on,COALESCE(m.occurred_on,date(r.closed_at)) AS collected
+            FROM reservations r LEFT JOIN movements m ON m.id=r.movement_id
+            WHERE r.status='fulfilled' AND r.by_hand=0
+        )
+        SELECT p.code, p.name, COUNT(*),SUM(r.collected=r.pickup_on),
+               SUM(CAST(julianday(r.collected)-julianday(r.pickup_on) AS INTEGER))
+        FROM pickups r JOIN parties p ON p.id=r.party_id
+        WHERE r.collected BETWEEN :since AND :until
         GROUP BY p.id
         """,
         {"since": to_iso_date(since), "until": to_iso_date(until)},

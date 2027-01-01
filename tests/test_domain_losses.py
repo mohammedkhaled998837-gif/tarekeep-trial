@@ -143,8 +143,9 @@ def test_losses_are_grouped_by_party_and_type(depot: Database) -> None:
         ("BETA", "CRATE"),
         ("ACME", "KEG50"),
     ]
-    assert found.quantity == 3, "the released crate is not a loss"
-    assert found.value_cents == 4000
+    assert found.quantity == 2, "the released crate is not a loss"
+    assert found.value_cents == 3500
+    assert found.rows[0].damaged == 1
     assert found.rows[0].movements == 2
 
 
@@ -153,7 +154,7 @@ def test_the_period_bounds_are_respected(depot: Database) -> None:
         depot.connection, period_start=date(2026, 1, 21), period_end=date(2026, 1, 31)
     )
     assert [row.party_code for row in found.rows] == ["BETA"]
-    assert found.value_cents == 1000
+    assert found.value_cents == 500
 
 
 def test_filters_narrow_the_report(depot: Database) -> None:
@@ -191,7 +192,7 @@ def test_the_command_prints_the_report(depot: Database, capsys: pytest.CaptureFi
     )
     output = capsys.readouterr().out
     assert "ACME" in output and "KEG50" in output
-    assert "total 3 container(s), 40.00" in output
+    assert "total 2 container(s), 35.00" in output
 
 
 def test_the_command_has_a_json_payload(
@@ -247,8 +248,8 @@ def test_losses_can_be_written_as_csv(
     )
     assert "wrote 2 row(s)" in capsys.readouterr().out
     lines = target.read_text().splitlines()
-    assert lines[0] == "party_code,party_name,type,quantity,value,movements"
-    assert lines[1].startswith("BETA,Beta Foods,CRATE,2,")
+    assert lines[0] == "party_code,party_name,type,quantity,value,movements,lost,damaged,scrapped"
+    assert lines[1].startswith("BETA,Beta Foods,CRATE,1,")
 
 
 def test_a_loss_is_valued_at_the_rate_its_lot_carried(
@@ -270,4 +271,4 @@ def test_a_loss_is_valued_at_the_rate_its_lot_carried(
         )
         found = losses.losses(connection, period_start=JANUARY, period_end=date(2026, 1, 31))
     by_type = {row.type_code: row.value_cents for row in found.rows}
-    assert by_type["CRATE"] == 1000, "two crates at 5.00 each, lost before the rise"
+    assert by_type["CRATE"] == 500, "one crate at 5.00 and no charge for damage"

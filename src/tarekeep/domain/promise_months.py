@@ -23,6 +23,7 @@ class PromiseMonth:
     month: str
     promised: int
     kept: int
+    by_hand: int
     lapsed: int
     cancelled: int
     still_open: int
@@ -41,6 +42,7 @@ class PromiseMonth:
             "month": self.month,
             "promised": self.promised,
             "kept": self.kept,
+            "by_hand": self.by_hand,
             "lapsed": self.lapsed,
             "cancelled": self.cancelled,
             "still_open": self.still_open,
@@ -56,10 +58,11 @@ def promise_months(
         """
         SELECT substr(r.pickup_on, 1, 7) AS month,
                COUNT(*) AS promised,
-               COALESCE(SUM(CASE WHEN r.status = 'fulfilled' THEN 1 ELSE 0 END), 0) AS kept,
+               SUM(r.status='fulfilled' AND r.by_hand=0) AS kept,
                COALESCE(SUM(CASE WHEN r.status = 'expired' THEN 1 ELSE 0 END), 0) AS lapsed,
                COALESCE(SUM(CASE WHEN r.status = 'cancelled' THEN 1 ELSE 0 END), 0) AS cancelled,
-               COALESCE(SUM(CASE WHEN r.status = 'open' THEN 1 ELSE 0 END), 0) AS still_open
+               COALESCE(SUM(CASE WHEN r.status = 'open' THEN 1 ELSE 0 END), 0) AS still_open,
+               SUM(r.by_hand)
         FROM reservations AS r
         WHERE r.pickup_on >= :since AND r.pickup_on <= :until
         GROUP BY month
@@ -71,6 +74,7 @@ def promise_months(
         PromiseMonth(
             month=str(row[0]),
             promised=int(row[1]),
+            by_hand=int(row[6]),
             kept=int(row[2]),
             lapsed=int(row[3]),
             cancelled=int(row[4]),

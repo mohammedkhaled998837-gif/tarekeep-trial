@@ -6,6 +6,32 @@ All notable changes to this project are recorded here. The format follows
 
 ## Unreleased
 
+- Pooled release and scrap draw only on stock waiting for inspection. Scrap no
+  longer takes stock out of the yard twice. On upgrade the yard figure goes up
+  by the part of each old scrap covered by quarantine at the time. Any excess
+  still comes from the yard. The original movements are unchanged.
+- Pool reports separate yard, customer, carrier and quarantine stock. Verification
+  checks for overdrawn quarantine and names the return for legacy depot stock.
+  Health checks mark only failed checks as failures.
+- Loss notices and reports use the deposits on the lots lost. Damage and scrap
+  are separate and carry no forfeiture. Return receipts, count valuations and
+  stock in transit also use the actual deposit prices.
+- Quantity corrections can use the next open lots when the original has come
+  back. A later increase first gives back what an earlier correction took, to the
+  same lots at the same prices. An issue with a live correction can't be reversed
+  before the correction is. A count surplus flags an outstanding loss before
+  opening a new lot.
+- `types withdraw-rate` and `parties withdraw-rate` withdraw unused future prices
+  with a signed reason. `types show` displays the current and next price.
+- Issues protect other customers' reservations unless a supervisor signs an
+  exception. Fulfilment links to an unused issue made since the promise or
+  records a separate manual closure with a note.
+- Aged-loss previews leave no record. Historical previews are excluded from
+  totals. Period reviews and unposted counts use the status on the requested day.
+- Imports list bad lines and roll back the file. Receipt numbers are checked
+  even if the amount differs. Empty payouts take no number. Statement batches
+  cover customers only. Clerk messages show money to two decimal places.
+
 - Losses, count shortages and aged write-offs transfer the original deposit to the
   depot. Refunds and payouts now deduct that money. Reversing a loss restores
   the stock and credit on the reversal date.

@@ -43,9 +43,6 @@ from tarekeep.domain.audit_invariants import (
     movements_are_signed,
     movements_match_holdings,
     movements_name_the_right_sides,
-    pool_balances_hold_only_pooled_types,
-    pool_balances_match_movements,
-    pooled_balances_match_lots,
     posted_counts_counted_something,
     posted_counts_say_they_are_posted,
     promises_belong_to_customers,
@@ -58,6 +55,12 @@ from tarekeep.domain.audit_invariants import (
     statements_belong_to_customers,
 )
 from tarekeep.domain.audit_limit_invariants import cap_column_matches_the_history
+from tarekeep.domain.audit_pool_invariants import (
+    pool_balances_hold_only_pooled_types,
+    pool_balances_match_movements,
+    pooled_balances_match_lots,
+    quarantine_balances,
+)
 from tarekeep.domain.audit_record_invariants import (
     cap_overrides_are_signed,
     cash_reads_the_same_way_twice,
@@ -138,6 +141,7 @@ _CHECKS: tuple[tuple[str, Callable[[sqlite3.Connection], Check]], ...] = (
     ("count_lines_are_not_negative", count_lines_are_not_negative),
     ("containers_match_holders", containers_match_holders),
     ("containers_hold_the_right_role", containers_hold_the_right_role),
+    ("quarantine_balances", quarantine_balances),
     ("pool_balances_match_movements", pool_balances_match_movements),
     ("pool_balances_hold_only_pooled_types", pool_balances_hold_only_pooled_types),
     ("posted_counts_counted_something", posted_counts_counted_something),

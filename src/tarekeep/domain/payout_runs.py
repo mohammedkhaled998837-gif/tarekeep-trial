@@ -59,6 +59,9 @@ def pay_out(
 ) -> PayoutRun:
     """Pay every party ahead on cash, as one run dated ``on``."""
     require_capability(actor, Capability.RECORD_MOVEMENT)
+    payout = refunds(connection, on=on, min_cents=min_cents)
+    if not payout.lines:
+        return PayoutRun(id="", opened_on=on, note=note, lines=())
     run_id = next_identifier(connection, PAYOUT_RUN)
     connection.execute(
         """
@@ -67,7 +70,6 @@ def pay_out(
         """,
         (run_id, to_iso_date(on), note, to_timestamp(clock.now()), actor.id),
     )
-    payout = refunds(connection, on=on, min_cents=min_cents)
     paid: list[RefundLine] = []
     for line in payout.lines:
         record(

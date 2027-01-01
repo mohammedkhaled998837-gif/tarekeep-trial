@@ -17,6 +17,7 @@ from tarekeep.domain.actors import require_actor
 from tarekeep.domain.container_types import require_type
 from tarekeep.domain.parties import require_party
 from tarekeep.errors import InputError
+from tarekeep.money import format_cents
 from tarekeep.spec.enums import MovementKind, parse_choice
 
 
@@ -35,15 +36,17 @@ def show_command(context: AppContext, movement_id: str) -> None:
         f"note       {movement['note'] or '-'}",
         f"containers {', '.join(document['container_ids']) or '-'}",
     ]
+    if movement["over_promise_note"]:
+        lines.append(f"over promise  {movement['over_promise_note']}")
     for opened in document["holdings_opened"]:
         lines.append(
             f"opened     {opened['id']}  {opened['quantity_issued']} "
-            f"at {opened['rate_cents']} cents"
+            f"at {format_cents(opened['rate_cents'])}"
         )
     for consumed in document["holdings_consumed"]:
         lines.append(
             f"consumed   {consumed['holding_id']}  {consumed['quantity']} at "
-            f"{consumed['rate_cents']} cents"
+            f"{format_cents(consumed['rate_cents'])}"
         )
     for event in document["audit"]:
         lines.append(f"signed     {event['action']} by {event['actor_id']} at {event['at']}")

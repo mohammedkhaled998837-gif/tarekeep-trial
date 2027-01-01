@@ -20,6 +20,7 @@ from tarekeep.domain.holding_types import Consumption, Holding
 from tarekeep.domain.party_limits import limit_in_force
 from tarekeep.errors import NotFoundError, RuleViolation
 from tarekeep.identifiers import HOLDING
+from tarekeep.money import format_cents
 from tarekeep.store.sequences import next_identifier
 
 
@@ -70,8 +71,8 @@ def require_within_limit(
     row = connection.execute("SELECT code FROM parties WHERE id = ?", (party_id,)).fetchone()
     code = str(row["code"]) if row is not None else party_id
     raise RuleViolation(
-        f"{code} would carry {current + additional_cents} cents of deposit on "
-        f"{to_iso_date(on)}, over its limit of {limit}",
+        f"{code} would carry {format_cents(current + additional_cents)} of deposit on "
+        f"{to_iso_date(on)}, over its limit of {format_cents(limit)}",
         code="party.limit_exceeded",
         party=code,
         on=to_iso_date(on),

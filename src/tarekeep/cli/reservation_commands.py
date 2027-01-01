@@ -110,7 +110,7 @@ def list_command(
             str(item["quantity"]),
             item["pickup_on"],
             item["expires_on"],
-            item["status"],
+            "fulfilled by hand" if item["by_hand"] else item["status"],
             str(item["days_to_pickup"]),
         )
         for item in described
@@ -168,6 +168,10 @@ def show(context: AppContext, reference: str) -> None:
         lines.append(f"note       {found.note}")
     if found.closed_at is not None:
         lines.append(f"closed     {described['closed_at']}")
+    if found.by_hand:
+        lines.append("by hand    nothing issued")
+    if found.movement_id:
+        lines.append(f"movement   {found.movement_id}")
     if found.close_note:
         lines.append(f"reason     {found.close_note}")
     emit(
@@ -180,18 +184,32 @@ def show(context: AppContext, reference: str) -> None:
 @reservation_group.command("fulfil")
 @click.argument("reference")
 @click.option("--note", default=None, help="What was handed over.")
+@click.option("--movement", "movement_id", help="The unused issue which kept this promise.")
+@click.option("--by-hand", is_flag=True, help="Close without an issue. Give a reason with --note.")
 @click.pass_obj
-def fulfil(context: AppContext, reference: str, note: str | None) -> None:
-    """Mark a promise kept: the containers went out on the day."""
+def fulfil(
+    context: AppContext, reference: str, note: str | None, movement_id: str | None, by_hand: bool
+) -> None:
+    """Link a promise to a single matching issue or close it by hand."""
     signer = context.signed_in()
     with context.database.transaction() as connection:
         kept = reservation_closing.fulfil_reservation(
-            connection, context.clock, actor=signer, reference=reference, note=note
+            connection,
+            context.clock,
+            actor=signer,
+            reference=reference,
+            note=note,
+            movement_id=movement_id,
+            by_hand=by_hand,
         )
     emit(
         Report(
             payload={"reservation": kept.payload()},
-            lines=(f"{kept.id}  fulfilled  {kept.quantity} container(s)",),
+            lines=(
+                f"{kept.id}  fulfilled by hand, nothing was issued"
+                if kept.by_hand
+                else f"{kept.id}  fulfilled by {kept.movement_id}  {kept.quantity} promised",
+            ),
         ),
         as_json=context.as_json,
         out=sys.stdout,

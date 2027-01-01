@@ -14,7 +14,7 @@ from tarekeep.domain import movements
 from tarekeep.domain.audit_check import verify
 from tarekeep.domain.container_types import create_type
 from tarekeep.domain.containers import register
-from tarekeep.domain.movement_writeoffs import release, scrap
+from tarekeep.domain.movement_writeoffs import quarantine, release, scrap
 from tarekeep.domain.parties import create_party
 from tarekeep.errors import InputError
 from tarekeep.spec.enums import PartyRole, Tracking
@@ -72,6 +72,7 @@ def test_a_healthy_ledger_passes_every_check(ledger: Database) -> None:
         "containers_hold_the_right_role",
         "containers_match_holders",
         "pool_balances_match_movements",
+        "quarantine_balances",
         "movements_are_signed",
         "liability_reads_the_same_way_twice",
         "cash_reads_the_same_way_twice",
@@ -162,7 +163,7 @@ def test_verify_json_payload(ledger: Database, capsys: pytest.CaptureFixture[str
     assert entrypoint(["--db", str(ledger.path), "--at", AT, "--json", "db", "verify"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["verification"]["ok"] is True
-    assert len(payload["verification"]["checks"]) == 63
+    assert len(payload["verification"]["checks"]) == 64
 
 
 def test_a_lot_that_is_not_its_issue_less_what_left_it_is_reported(
@@ -228,10 +229,7 @@ def test_a_pooled_scrap_and_release_do_not_break_the_pool_balance_check(
 ) -> None:
     """A healthy ledger must not fail verification after a pooled write-off.
 
-    Two faults met here: the scrap never took its quantity off the site's balance,
-    so destroyed stock stayed in the pool, and the rebuild that verifies a balance
-    did not know about release or scrap at all. Both are fixed, and this test is the
-    one that failed on each of them.
+    Both exits draw from the three damaged units.
     """
     with database.transaction() as connection:
         create_type(
@@ -269,6 +267,14 @@ def test_a_pooled_scrap_and_release_do_not_break_the_pool_balance_check(
             occurred_on=date(2026, 1, 3),
             quantity=6,
         )
+        quarantine(
+            connection,
+            clock,
+            actor=supervisor,
+            type_reference="CRATE",
+            quantity=3,
+            occurred_on=date(2026, 1, 4),
+        )
         scrap(
             connection,
             clock,
@@ -290,7 +296,7 @@ def test_a_pooled_scrap_and_release_do_not_break_the_pool_balance_check(
         ).fetchone()[0]
     with database.transaction() as connection:
         report = verify(connection)
-    assert site == 5, "ten in, six out, one destroyed, two released"
+    assert site == 3, "ten in, six out, three damaged, two released"
     finding = next(
         check for check in report.checks if check.name == "pool_balances_match_movements"
     )
@@ -774,7 +780,7 @@ def test_a_cap_that_disagrees_with_its_history_is_found(ledger: Database) -> Non
     report = verify(ledger.connection)
     found = next(check for check in report.checks if check.name == "cap_column_matches_the_history")
     assert not found.passed
-    assert "party row says 5000, history says 8000" in found.failures[0]
+    assert "party row says 50.00, history says 80.00" in found.failures[0]
 
 
 def test_a_correction_of_a_correction_is_found(ledger: Database) -> None:
@@ -821,4 +827,4 @@ def test_a_part_correction_is_found(ledger: Database) -> None:
         if check.name == "corrections_are_the_same_size_as_what_they_undo"
     )
     assert not found.passed
-    assert "200 against a receipt of 500" in found.failures[0]
+    assert "2.00 against a receipt of 5.00" in found.failures[0]

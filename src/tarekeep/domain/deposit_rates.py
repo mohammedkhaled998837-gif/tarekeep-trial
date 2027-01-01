@@ -17,6 +17,7 @@ from typing import Any
 
 from tarekeep.clock import Clock, from_timestamp, parse_iso_date, to_iso_date
 from tarekeep.domain import audit, periods
+from tarekeep.domain.rate_withdrawal import check_schedule
 from tarekeep.errors import ConflictError, NotFoundError, RuleViolation
 from tarekeep.identifiers import DEPOSIT_RATE
 from tarekeep.money import require_amount_range
@@ -71,13 +72,12 @@ def set_rate(
     require_amount_range(deposit_cents, field="deposit")
     periods.require_open(connection, effective_from)
     latest = latest_rate(connection, container_type.id)
-    if latest is not None and effective_from < latest.effective_from:
-        raise RuleViolation(
-            f"rate history is append-only; the latest rate starts "
-            f"{to_iso_date(latest.effective_from)}",
-            code="rate.not_append_only",
-            type=container_type.code,
-            latest_effective_from=to_iso_date(latest.effective_from),
+    if latest is not None:
+        check_schedule(
+            today=clock.now().date(),
+            start=effective_from,
+            latest=latest.effective_from,
+            type_code=container_type.code,
         )
     rate = _insert(
         connection,

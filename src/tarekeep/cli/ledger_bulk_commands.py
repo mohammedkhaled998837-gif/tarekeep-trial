@@ -16,7 +16,7 @@ from pathlib import Path
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_input import read_csv
+from tarekeep.cli.csv_input import read_csv, report_import
 from tarekeep.cli.ledger_commands import ledger
 from tarekeep.cli.output import Report, emit
 from tarekeep.clock import parse_iso_date, to_timestamp
@@ -28,7 +28,7 @@ from tarekeep.domain.export import (
     party_document,
 )
 from tarekeep.domain.parties import require_party
-from tarekeep.errors import InputError, PartialAnswer
+from tarekeep.errors import InputError
 from tarekeep.store.migrations import applied_versions
 
 
@@ -47,7 +47,7 @@ def import_movements(context: AppContext, path: str, dry_run: bool) -> None:
             lambda: imports.movements_from_rows(connection, context.clock, actor=signer, rows=rows),
             dry_run=dry_run,
         )
-    _report_import(context, outcome)
+    report_import(context, outcome)
 
 
 @ledger.command("export")
@@ -164,7 +164,7 @@ def import_parties(context: AppContext, path: str, dry_run: bool) -> None:
             lambda: imports.parties(connection, context.clock, actor=signer, rows=rows),
             dry_run=dry_run,
         )
-    _report_import(context, outcome)
+    report_import(context, outcome)
 
 
 @ledger.command("import-types")
@@ -192,7 +192,7 @@ def import_types(context: AppContext, path: str, from_text: str | None, dry_run:
             ),
             dry_run=dry_run,
         )
-    _report_import(context, outcome)
+    report_import(context, outcome)
 
 
 def _run_import(
@@ -239,29 +239,7 @@ def import_containers(
             ),
             dry_run=dry_run,
         )
-    _report_import(context, outcome)
-
-
-def _report_import(context: AppContext, outcome: imports.ImportOutcome) -> None:
-    """Report what an import did, and refuse to call a partial run a success."""
-    lines = [
-        f"rows     {outcome.rows}",
-        f"created  {outcome.created}",
-        f"failed   {outcome.failed}",
-    ]
-    lines.extend(f"line {error.line}: {error.code}: {error.message}" for error in outcome.errors)
-    emit(
-        Report(payload={"import": outcome.payload()}, lines=tuple(lines)),
-        as_json=context.as_json,
-        out=sys.stdout,
-    )
-    if outcome.failed:
-        raise PartialAnswer(
-            f"{outcome.failed} of {outcome.rows} rows were refused",
-            code="import.partial",
-            failed=outcome.failed,
-            rows=outcome.rows,
-        )
+    report_import(context, outcome)
 
 
 registered = True

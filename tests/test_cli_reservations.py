@@ -214,6 +214,10 @@ def test_a_promise_can_be_fulfilled_once(depot: Path, capsys: pytest.CaptureFixt
         == 0
     )
     capsys.readouterr()
+    assert (
+        run(depot, "movements", "issue", "--party", "ACME", "--type", "CRATE", "--quantity", "10")
+        == 0
+    )
     assert run(depot, "reservations", "fulfil", "1", "--note", "collected") == 0
     assert "fulfilled" in capsys.readouterr().out
     assert run(depot, "reservations", "fulfil", "1") == 1
@@ -464,4 +468,7 @@ def test_the_promises_report_can_be_read_by_day(
     )
     output = capsys.readouterr().out
     assert "2026-12-29" in output
-    assert target.read_text().splitlines()[0] == "day,promised,kept,broken,dropped,open,kept_share"
+    assert (
+        target.read_text().splitlines()[0]
+        == "day,promised,kept,broken,dropped,open,kept_share,by_hand"
+    )

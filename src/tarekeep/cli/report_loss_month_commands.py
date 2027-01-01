@@ -27,6 +27,9 @@ def loss_months_report(
         (
             item.month,
             str(item.movements),
+            str(item.lost),
+            str(item.damaged),
+            str(item.scrapped),
             str(item.quantity),
             format_cents(item.value_cents),
         )
@@ -50,8 +53,16 @@ def loss_months_report(
         context,
         rows=rows,
         out_path=out_path,
-        headers=("MONTH", "MOVEMENTS", "CONTAINERS", "COST"),
-        csv_headers=("month", "movements", "containers", "cost"),
+        headers=("MONTH", "MOVEMENTS", "LOST", "DAMAGED", "SCRAPPED", "GONE", "FORFEITED"),
+        csv_headers=(
+            "month",
+            "movements",
+            "lost",
+            "damaged",
+            "scrapped",
+            "containers",
+            "forfeited",
+        ),
         footer=lines,
         payload={
             "until": until.isoformat(),

@@ -16,6 +16,7 @@ from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.dates import day_or_today
 from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import finish_report
 from tarekeep.clock import parse_iso_date
 from tarekeep.domain import (
     aged_loss,
@@ -72,7 +73,7 @@ def quarantine_report(
             }
             for item in found
         ],
-        "count": len(found),
+        "count": len(found) + sum(item.quantity for item in pooled),
         "older_than": older_than,
     }
     rows = [
@@ -85,7 +86,7 @@ def quarantine_report(
         )
         for item in found
     ]
-    lines = list(table(("SERIAL", "TYPE", "SINCE", "DAYS", "VALUE"), rows))
+    lines = list(table(("SERIAL", "TYPE", "SINCE", "DAYS", "LIST VALUE"), rows))
     if out_path is not None:
         target = write_csv(
             out_path,
@@ -96,9 +97,12 @@ def quarantine_report(
         lines.append(f"wrote {len(rows)} row(s) to {target}")
     lines.append("")
     for item in pooled:
-        lines.append(f"{item.type_code}: {item.quantity} damaged and not yet released or scrapped")
+        lines.append(
+            f"{item.type_code}: {item.quantity} damaged and not yet released or scrapped, "
+            f"list value {format_cents(item.value_cents)}"
+        )
     lines.append(
-        f"{len(found)} container(s) waiting for inspection"
+        f"{len(found) + sum(item.quantity for item in pooled)} container(s) waiting for inspection"
         if found or pooled
         else "nothing is waiting for inspection"
     )
@@ -149,6 +153,9 @@ def losses_report(
                 "party_name": row.party_name,
                 "type": row.type_code,
                 "quantity": row.quantity,
+                "lost": row.lost,
+                "damaged": row.damaged,
+                "scrapped": row.scrapped,
                 "value_cents": row.value_cents,
                 "movements": row.movements,
             }
@@ -163,21 +170,42 @@ def losses_report(
             str(row.quantity),
             format_cents(row.value_cents),
             str(row.movements),
+            str(row.lost),
+            str(row.damaged),
+            str(row.scrapped),
         )
         for row in found.rows
     ]
-    lines = list(table(("PARTY", "NAME", "TYPE", "QTY", "VALUE", "MOVES"), rows))
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("party_code", "party_name", "type", "quantity", "value", "movements"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    lines.append("")
-    lines.append(f"total {found.quantity} container(s), {format_cents(found.value_cents)}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=(
+            "PARTY",
+            "NAME",
+            "TYPE",
+            "GONE",
+            "FORFEITED",
+            "MOVES",
+            "LOST",
+            "DAMAGED",
+            "SCRAPPED",
+        ),
+        csv_headers=(
+            "party_code",
+            "party_name",
+            "type",
+            "quantity",
+            "value",
+            "movements",
+            "lost",
+            "damaged",
+            "scrapped",
+        ),
+        empty="no losses",
+        footer=(f"total {found.quantity} container(s), {format_cents(found.value_cents)}",),
+        payload=payload,
+    )
 
 
 @reports.command("aged-loss")
@@ -200,7 +228,7 @@ def aged_loss_run(context: AppContext, as_of_text: str | None, apply_run: bool) 
         )
     verb = "would charge" if outcome.dry_run else "charged"
     lines = (
-        f"run          {outcome.run_id}",
+        f"run          {outcome.run_id or 'preview'}",
         f"as of        {outcome.as_of.isoformat()}",
         f"window       {outcome.threshold_days} days",
         f"holdings     {outcome.holdings}",

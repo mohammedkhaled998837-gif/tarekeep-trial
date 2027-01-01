@@ -104,10 +104,7 @@ def healthcheck(context: AppContext) -> None:
         "findings": report.findings,
         "checks": [{"name": name, "passed": passed} for name, passed in report.checks],
     }
-    lines = [
-        f"{'ok  ' if report.ok else 'FAIL'}  {name}" for name, passed in report.checks if passed
-    ]
-    lines.extend(f"FAIL  {name}" for name, passed in report.checks if not passed)
+    lines = [f"{'ok  ' if passed else 'FAIL'}  {name}" for name, passed in report.checks]
     if report.schema_version != report.expected_schema_version:
         lines.append(
             f"FAIL  schema {report.schema_version} is not {report.expected_schema_version}; "

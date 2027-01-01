@@ -102,10 +102,10 @@ def test_the_worst_type_is_read_first(depot: Path, capsys: pytest.CaptureFixture
     assert [row["type"] for row in reading["types"]] == ["TRAY", "CRATE"]
     assert reading["types"][0]["damaged"] == 4
     assert reading["types"][0]["scrapped"] == 4
-    assert reading["types"][0]["total"] == 8
+    assert reading["types"][0]["total"] == 4
     assert reading["types"][1]["lost"] == 3
-    assert reading["types"][1]["total"] == 5
-    assert reading["total"] == 13
+    assert reading["types"][1]["total"] == 3
+    assert reading["total"] == 7
 
 
 def test_a_quiet_stretch_reads_empty(depot: Path, capsys: pytest.CaptureFixture[str]) -> None:

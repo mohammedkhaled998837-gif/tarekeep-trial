@@ -169,7 +169,12 @@ def test_a_promise_can_be_fulfilled_once(
 
     with depot.transaction() as connection:
         kept = reservation_closing.fulfil_reservation(
-            connection, clock, actor=supervisor, reference=promised.id, note="collected"
+            connection,
+            clock,
+            actor=supervisor,
+            reference=promised.id,
+            note="collected",
+            by_hand=True,
         )
         assert kept.status is ReservationStatus.FULFILLED
         assert kept.close_note == "collected"

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import date
 
 from tarekeep.clock import Clock, to_timestamp
 from tarekeep.domain import audit, pool_balances
@@ -171,6 +172,7 @@ def record(
     session_id: str,
     type_reference: str,
     counted: int,
+    recorded_on: date | None = None,
 ) -> CountSession:
     """Record what was counted for one type in an open session."""
     require_capability(actor, Capability.POST_COUNT)
@@ -192,6 +194,17 @@ def record(
             session=session.id,
             type=container_type.code,
         )
+    connection.execute(
+        """INSERT INTO count_readings(session_id,type_id,recorded_on,quantity)
+           VALUES (?,?,?,?) ON CONFLICT(session_id,type_id,recorded_on)
+           DO UPDATE SET quantity=excluded.quantity""",
+        (
+            session.id,
+            container_type.id,
+            recorded_on.isoformat() if recorded_on else session.opened_at[:10],
+            counted,
+        ),
+    )
     return find(connection, session.id)
 
 

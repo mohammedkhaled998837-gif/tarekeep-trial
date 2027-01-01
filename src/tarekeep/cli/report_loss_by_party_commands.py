@@ -9,6 +9,7 @@ from tarekeep.cli.dates import period_options, report_period
 from tarekeep.cli.report_commands import reports
 from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.loss_by_party import losses_by_party
+from tarekeep.money import format_cents
 
 
 @reports.command("loss-by-party")
@@ -30,6 +31,7 @@ def loss_by_party_report(
             str(item.scrapped),
             str(item.entries),
             str(item.total),
+            format_cents(item.value_cents),
         )
         for item in found
     ]
@@ -38,11 +40,21 @@ def loss_by_party_report(
         context,
         rows=rows,
         out_path=out_path,
-        headers=("PARTY", "NAME", "LOST", "DAMAGED", "SCRAPPED", "ENTRIES", "TOTAL"),
-        csv_headers=("party", "name", "lost", "damaged", "scrapped", "entries", "total"),
+        headers=("PARTY", "NAME", "LOST", "DAMAGED", "SCRAPPED", "ENTRIES", "TOTAL", "FORFEITED"),
+        csv_headers=(
+            "party",
+            "name",
+            "lost",
+            "damaged",
+            "scrapped",
+            "entries",
+            "total",
+            "forfeited",
+        ),
         empty=f"nothing left the pool between {since.isoformat()} and {until.isoformat()}",
         closing=(
-            f"{total} container(s) lost, {found[0].party_code} the worst with {found[0].total}",
+            f"{total} container(s) gone, {format_cents(sum(i.value_cents for i in found))} "
+            "forfeited",
         )
         if found
         else (),
@@ -50,6 +62,7 @@ def loss_by_party_report(
             "since": since.isoformat(),
             "until": until.isoformat(),
             "total": total,
+            "value_cents": sum(item.value_cents for item in found),
             "parties": [item.payload() for item in found],
         },
     )

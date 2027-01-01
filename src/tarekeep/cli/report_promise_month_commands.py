@@ -30,6 +30,7 @@ def promise_months_report(
             str(item.cancelled),
             str(item.still_open),
             f"{item.kept_share:.0%}",
+            str(item.by_hand),
         )
         for item in found
     ]
@@ -41,7 +42,7 @@ def promise_months_report(
         context,
         rows=rows,
         out_path=out_path,
-        headers=("MONTH", "PROMISED", "KEPT", "LAPSED", "CANCELLED", "OPEN", "KEPT %"),
+        headers=("MONTH", "PROMISED", "KEPT", "LAPSED", "CANCELLED", "OPEN", "KEPT %", "BY HAND"),
         csv_headers=(
             "month",
             "promised",
@@ -50,6 +51,7 @@ def promise_months_report(
             "cancelled",
             "still_open",
             "kept_share",
+            "by_hand",
         ),
         empty=f"nothing was promised between {since.isoformat()} and {until.isoformat()}",
         closing=(f"{promised} promise(s) over {len(found)} month(s), {share:.0%} kept",),

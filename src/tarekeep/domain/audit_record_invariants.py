@@ -15,6 +15,7 @@ from tarekeep.domain.audit_invariants import Check
 from tarekeep.domain.holding_queries import liability_as_of
 from tarekeep.domain.parties import list_parties
 from tarekeep.domain.settlement_queries import cash_held, cash_held_as_of
+from tarekeep.money import format_cents
 
 
 def movements_are_on_the_record(connection: sqlite3.Connection) -> Check:
@@ -198,7 +199,8 @@ def liability_reads_the_same_way_twice(connection: sqlite3.Connection) -> Check:
         party_id, type_id = key
         failures.append(
             f"party {party_id} of type {type_id}: the book holds {book_quantity} worth "
-            f"{book_value} but the day reading says {day_quantity} worth {day_value}"
+            f"{format_cents(book_value)} but the day reading says {day_quantity} worth "
+            f"{format_cents(day_value)}"
         )
     return Check(
         name="liability_reads_the_same_way_twice",
@@ -245,8 +247,8 @@ def cash_reads_the_same_way_twice(connection: sqlite3.Connection) -> Check:
         day_cents = cash_held_as_of(connection, on=on, party_id=party.id)
         if position_cents != day_cents:
             failures.append(
-                f"{party.code}: the position holds {position_cents} cents but the day "
-                f"reading says {day_cents}"
+                f"{party.code}: the position holds {format_cents(position_cents)} but the day "
+                f"reading says {format_cents(day_cents)}"
             )
     return Check(
         name="cash_reads_the_same_way_twice",
@@ -293,8 +295,9 @@ def payout_runs_add_up(connection: sqlite3.Connection) -> Check:
         parties = _json_field(str(event["after_json"]), "parties")
         if recorded != int(row["total_cents"]) or parties != int(row["refunds"]):
             failures.append(
-                f"run {row['id']} recorded {parties} refund(s) worth {recorded} but carries "
-                f"{int(row['refunds'])} worth {int(row['total_cents'])}"
+                f"run {row['id']} recorded {parties} refund(s) worth "
+                f"{format_cents(recorded)} but carries "
+                f"{int(row['refunds'])} worth {format_cents(int(row['total_cents']))}"
             )
     orphans = connection.execute(
         """

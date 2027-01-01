@@ -44,6 +44,7 @@ from tarekeep.store.migrations.v0027_settlement_method import MIGRATION as V0027
 from tarekeep.store.migrations.v0028_type_note import MIGRATION as V0028
 from tarekeep.store.migrations.v0029_party_tags import MIGRATION as V0029
 from tarekeep.store.migrations.v0030_deposit_forfeitures import MIGRATION as V0030
+from tarekeep.store.migrations.v0031_stock_and_promises import MIGRATION as V0031
 
 __all__ = ["MIGRATIONS", "Migration", "applied_versions", "apply_migrations", "validate_chain"]
 
@@ -79,6 +80,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     V0028,
     V0029,
     V0030,
+    V0031,
 )
 
 

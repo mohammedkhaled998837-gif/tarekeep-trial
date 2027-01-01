@@ -536,7 +536,7 @@ def test_upgrade_keeps_old_receipts_and_prices_legacy_aged_loss_once(clock: Fixe
             "INSERT INTO aged_loss_runs VALUES ('old',?,30,0,1,4,12000,?,?)",
             (clock.now().date().isoformat(), actor.id, clock.now().isoformat()),
         )
-        assert apply_migrations(db, clock) == [30]
+        assert apply_migrations(db, clock) == [30, 31]
         assert apply_migrations(db, clock) == []
         assert settlements.require(db, receipt.id) == receipt
         balance = settlements.position(db, party_id=party.id)
@@ -566,7 +566,7 @@ def test_quantity_is_put_right_after_part_of_it_came_back(desk: Desk) -> None:
         desk.call("movements", *correction)
         assert desk.read("reports", "refunds")["total_cents"] == refundable
         assert "already recorded" in desk.call("movements", *correction, fails=True)
-    assert "only 13 of" in desk.call(
+    assert "only 15 still out" in desk.call(
         "movements",
         "correct-quantity",
         original,

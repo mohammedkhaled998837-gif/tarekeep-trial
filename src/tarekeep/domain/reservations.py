@@ -231,6 +231,8 @@ def reservation_from_row(row: sqlite3.Row) -> Reservation:
         status=ReservationStatus(str(row["status"])),
         note=None if row["note"] is None else str(row["note"]),
         closed_at=None if closed_at is None else from_timestamp(str(closed_at)),
+        by_hand=bool(row["by_hand"]),
+        movement_id=row["movement_id"],
         close_note=None if row["close_note"] is None else str(row["close_note"]),
     )
 

@@ -53,23 +53,33 @@ class UnpostedCount:
         }
 
 
-def unposted_counts(connection: sqlite3.Connection) -> tuple[UnpostedCount, ...]:
+def unposted_counts(
+    connection: sqlite3.Connection, *, on: date = date.max
+) -> tuple[UnpostedCount, ...]:
     """Every count session the ledger is still waiting on, oldest first."""
     rows = connection.execute(
         """
-        SELECT c.id, COALESCE(p.name, :depot), c.status, c.opened_at, a.name,
+        SELECT c.id, COALESCE(p.name, :depot),
+               CASE WHEN substr(c.closed_at,1,10)<=:day THEN 'closed' ELSE 'open' END,
+               c.opened_at, a.name,
                COUNT(l.position),
                COALESCE(SUM(l.expected_quantity), 0),
-               COALESCE(SUM(l.counted_quantity), 0)
+               COALESCE(SUM(CASE WHEN substr(c.closed_at,1,10)<=:day THEN l.counted_quantity
+                    ELSE (SELECT h.quantity FROM count_readings h
+                          WHERE h.session_id=c.id AND h.type_id=l.type_id AND h.recorded_on<=:day
+                          ORDER BY h.recorded_on DESC LIMIT 1) END),0)
         FROM count_sessions AS c
         LEFT JOIN parties AS p ON p.id = c.location_party_id
         JOIN actors AS a ON a.id = c.opened_by
         LEFT JOIN count_lines AS l ON l.session_id = c.id
-        WHERE c.status IN ('open', 'closed') AND c.posted_at IS NULL
+        WHERE substr(c.opened_at,1,10)<=:day
+          AND (c.posted_at IS NULL OR substr(c.posted_at,1,10)>:day)
+          AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.action='count.cancel'
+                          AND e.entity_id=c.id AND substr(e.at,1,10)<=:day)
         GROUP BY c.id
         ORDER BY c.opened_at, c.id
         """,
-        {"depot": DEPOT},
+        {"depot": DEPOT, "day": on.isoformat()},
     ).fetchall()
     return tuple(
         UnpostedCount(

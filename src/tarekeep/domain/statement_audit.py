@@ -10,6 +10,7 @@ from __future__ import annotations
 import sqlite3
 
 from tarekeep.domain.statement_ledger import bucket_for
+from tarekeep.money import format_cents
 from tarekeep.spec.enums import MovementKind
 
 
@@ -68,16 +69,18 @@ def statements_add_up(connection: sqlite3.Connection) -> tuple[int, tuple[str, .
         for name in ("issued", "refunded", "forfeited"):
             if figures[name] != totals[statement_id][name]:
                 failures.append(
-                    f"statement {statement_id}: {name} says {figures[name]} "
-                    f"but its lines sum to {totals[statement_id][name]}"
+                    f"statement {statement_id}: {name} says {format_cents(figures[name])} "
+                    f"but its lines sum to {format_cents(totals[statement_id][name])}"
                 )
         if (
             figures["opening"] + figures["issued"] - figures["refunded"] - figures["forfeited"]
             != figures["closing"]
         ):
             failures.append(
-                f"statement {statement_id}: opening {figures['opening']} plus issued "
-                f"{figures['issued']} less refunded {figures['refunded']} and forfeited "
-                f"{figures['forfeited']} is not closing {figures['closing']}"
+                f"statement {statement_id}: opening {format_cents(figures['opening'])} "
+                f"plus issued {format_cents(figures['issued'])} "
+                f"less refunded {format_cents(figures['refunded'])} "
+                f"and forfeited {format_cents(figures['forfeited'])} "
+                f"is not closing {format_cents(figures['closing'])}"
             )
     return len(stored), tuple(failures)

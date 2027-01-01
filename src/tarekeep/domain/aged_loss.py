@@ -43,7 +43,7 @@ class AgedLot:
 class AgedLossOutcome:
     """What an aged-loss run found and, unless dry, charged."""
 
-    run_id: str
+    run_id: str | None
     as_of: date
     threshold_days: int
     dry_run: bool
@@ -102,26 +102,28 @@ def run(
                 allow_duplicate=True,  # The run only writes off remaining lots.
             )
             movements.append(movement.id)
-    run_id = next_identifier(connection, AGED_RUN)
-    connection.execute(
-        """
-        INSERT INTO aged_loss_runs
-            (id, as_of, threshold_days, dry_run, holdings_touched, quantity, value_cents,
-             actor_id, recorded_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            run_id,
-            to_iso_date(as_of),
-            threshold_days,
-            1 if dry_run else 0,
-            len(aged),
-            quantity,
-            value_cents,
-            actor.id,
-            to_timestamp(clock.now()),
-        ),
-    )
+    run_id = None
+    if not dry_run:
+        run_id = next_identifier(connection, AGED_RUN)
+        connection.execute(
+            """
+            INSERT INTO aged_loss_runs
+                (id, as_of, threshold_days, dry_run, holdings_touched, quantity, value_cents,
+                 actor_id, recorded_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run_id,
+                to_iso_date(as_of),
+                threshold_days,
+                1 if dry_run else 0,
+                len(aged),
+                quantity,
+                value_cents,
+                actor.id,
+                to_timestamp(clock.now()),
+            ),
+        )
     return AgedLossOutcome(
         run_id=run_id,
         as_of=as_of,

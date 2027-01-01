@@ -263,6 +263,7 @@ def _promises_by_day(
             str(item.dropped),
             str(item.still_open),
             f"{item.kept_share:.1f}%",
+            str(item.by_hand),
         )
         for item in days
     ]
@@ -270,8 +271,17 @@ def _promises_by_day(
         context,
         rows=rows,
         out_path=out_path,
-        headers=("DAY", "PROMISED", "KEPT", "BROKEN", "DROPPED", "OPEN", "KEPT %"),
-        csv_headers=("day", "promised", "kept", "broken", "dropped", "open", "kept_share"),
+        headers=("DAY", "PROMISED", "KEPT", "BROKEN", "DROPPED", "OPEN", "KEPT %", "BY HAND"),
+        csv_headers=(
+            "day",
+            "promised",
+            "kept",
+            "broken",
+            "dropped",
+            "open",
+            "kept_share",
+            "by_hand",
+        ),
         empty="no promises were made for those pickup days",
         closing=(
             f"{overall.promised} promised over {len(days)} pickup day(s), {overall.kept} kept, "
@@ -321,6 +331,7 @@ def promises_report(
             str(item.dropped),
             str(item.still_open),
             f"{item.kept_share:.1f}%",
+            str(item.by_hand),
         )
         for item in found
     ]
@@ -328,7 +339,7 @@ def promises_report(
         context,
         rows=rows,
         out_path=out_path,
-        headers=("PARTY", "PROMISED", "KEPT", "BROKEN", "DROPPED", "OPEN", "KEPT %"),
+        headers=("PARTY", "PROMISED", "KEPT", "BROKEN", "DROPPED", "OPEN", "KEPT %", "BY HAND"),
         csv_headers=(
             "party",
             "promised",
@@ -337,6 +348,7 @@ def promises_report(
             "dropped",
             "open",
             "kept_share",
+            "by_hand",
         ),
         empty="no promises were made for those pickup days",
         closing=(

@@ -11,6 +11,7 @@ from __future__ import annotations
 import sqlite3
 
 from tarekeep.domain.audit_invariants import Check
+from tarekeep.money import format_cents
 
 
 def cap_column_matches_the_history(connection: sqlite3.Connection) -> Check:
@@ -36,7 +37,8 @@ def cap_column_matches_the_history(connection: sqlite3.Connection) -> Check:
         """
     ).fetchall()
     failures = tuple(
-        f"{row['code']}: party row says {row['column_cents']}, history says {row['newest_cents']}"
+        f"{row['code']}: party row says {_limit(row['column_cents'])}, "
+        f"history says {_limit(row['newest_cents'])}"
         for row in rows
         if row["column_cents"] != row["newest_cents"]
     )
@@ -47,3 +49,7 @@ def cap_column_matches_the_history(connection: sqlite3.Connection) -> Check:
         checked=len(rows),
         failures=failures,
     )
+
+
+def _limit(value: int | None) -> str:
+    return "none" if value is None else format_cents(value)

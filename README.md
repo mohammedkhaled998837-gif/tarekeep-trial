@@ -117,7 +117,24 @@ the customer still owes. Record the payment with `parties settle --collected`.
 - To put the quantity of a pooled issue right, use `movements correct-quantity` with
   the movement ID, `--quantity` for the correct total and `--reason`. The posting
   defaults to the issue date, or today after closing. The lot keeps its original age.
-  Once part of it has come back, only the difference is booked.
+  Once part of it has come back, only the difference is booked. A decrease uses
+  prior additions first, then the original lot and the next open lots in age order.
+  An increase first undoes an earlier decrease, at the same prices.
+  If the customer has too few left, check the return named in the refusal.
+- Use `movements damage` to put yard stock into quarantine. Only the quantity
+  waiting on the day can be released or scrapped. Release restores yard stock.
+  Scrap removes it from quarantine and reduces the total owned.
+- An issue protects other customers' open promises. A supervisor can record
+  an exception with `--over-promise "replacement due"`. Use `--reservation`
+  on the issue or `reservations fulfil ID --movement MOV` afterwards. A short
+  issue needs a note. Use `reservations fulfil ID --by-hand --note "used own stock"`
+  to close a promise without issuing stock. These closures are listed separately.
+- To correct a future price, use `types withdraw-rate KEG --from 2027-03-01 --reason "decimal point"`
+  or `parties withdraw-rate BETA KEG --from 2027-03-01 --reason "decimal point"`.
+  Then enter the right price. Only unused future prices can be withdrawn. Each
+  type must retain a price. For a price already in force, set a new one on a later day.
+- An import that reports bad rows writes nothing. Correct the lines listed and
+  import the whole file again.
 - For money on the wrong account, use `parties reverse-settlement` with the
   receipt ID and `--reason`, then record it against the correct account.
   Use `--allow-duplicate` only for genuinely separate payments or dockets.
@@ -136,7 +153,7 @@ Six things carry the ledger, and everything else is derived from them.
 | --- | --- |
 | `actors` | Who may sign a change, and at what role |
 | `parties` | Customers, carriers and other depots, with an optional deposit cap |
-| `container_types` | Types and their deposit rate history; a rate applies from a date and is never edited |
+| `container_types` | Types and dated deposit prices. An unused future price can be withdrawn with a signed reason |
 | `containers` | Serial-tracked units and their state |
 | `movements` | The append-only log: intake, issue, return, transfer, loss, damage, release, scrap, adjust |
 | `deposit_holdings` | One lot per issue, consumed oldest-first by returns, carrying the rate it was issued at |
@@ -163,8 +180,8 @@ the history of a mistake stays visible instead of being edited away.
 | --- | --- |
 | `db status` / `db migrate` / `db verify` / `db healthcheck` | Where the ledger is, what it holds, whether its own invariants still hold, and whether the installation is usable right now |
 | `actors add \| list \| show \| rename \| activate \| deactivate` | Who may sign changes |
-| `parties add \| list \| show \| rename \| limit \| rate \| rates \| settle \| settlements \| reverse-settlement \| pay-out \| reverse-pay-out \| activate \| deactivate` | Customers, carriers and depots, their deposit cap, the deposit agreed with one party for one container type, and the deposit money actually taken and handed back |
-| `types add \| list \| show \| rate \| rates \| rename \| retire \| restore` | Container types and their deposit price history |
+| `parties add \| list \| show \| rename \| limit \| rate \| withdraw-rate \| rates \| settle \| settlements \| reverse-settlement \| pay-out \| reverse-pay-out \| activate \| deactivate` | Customers, carriers and depots, their deposit cap, the deposit agreed with one party for one container type, and the deposit money actually taken and handed back |
+| `types add \| list \| show \| rate \| withdraw-rate \| rates \| rename \| retire \| restore` | Container types and their deposit price history |
 | `containers register \| list \| show \| history` | Individual containers, by serial, and every movement one of them took part in |
 | `movements intake \| issue [--reservation] \| return \| transfer \| loss \| damage \| release \| scrap \| reverse \| correct-quantity \| list \| show` | What happened to the pool, the trace behind one entry, and the reversal of a wrong one |
 | `counts open \| record \| import \| close \| cancel \| post \| list \| show` | Physical counts of pooled stock and the variances they turn up |
@@ -208,7 +225,9 @@ stdout when `--json` is in force. Codes are stable strings such as
 - Returns consume the customer's oldest holdings first, so every container is
   refunded at the rate it was actually charged.
 - A transfer hands the sender's oldest lots to the receiver at their original
-  rates and dates.
+  rates and dates. The debt moves with the stock and the cash stays on the sender's
+  account, so the sender can reclaim the deposit once the receiver holds the stock
+  and owes the deposit.
 - A loss forfeits the deposit; damage brings the container back and refunds it
   while it waits in quarantine.
 - Statements are built from the ledger and checked against the holdings behind
@@ -220,7 +239,9 @@ stdout when `--json` is in force. Codes are stable strings such as
   over the cap is refused instead of quietly exceeding it.
 - A cycle count freezes what was found, and posting it turns each variance into
   a movement: a shortfall at a customer forfeits the deposit, a surplus opens a
-  holding at the rate in force on the count date. The person who counted cannot
+  holding at the applicable rate. If a loss is still open, reverse it first and
+  record any smaller loss. Cancel the stale count and count again.
+  The person who counted cannot
   also post the difference.
 
 ## Documentation

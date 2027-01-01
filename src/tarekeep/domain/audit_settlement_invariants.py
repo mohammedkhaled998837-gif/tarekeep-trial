@@ -10,6 +10,7 @@ from __future__ import annotations
 import sqlite3
 
 from tarekeep.domain.audit_invariants import Check
+from tarekeep.money import format_cents
 
 
 def corrections_reverse_a_receipt(connection: sqlite3.Connection) -> Check:
@@ -57,8 +58,8 @@ def corrections_are_the_same_size_as_what_they_undo(connection: sqlite3.Connecti
         """
     ).fetchall()
     failures = tuple(
-        f"{row['correction_id']}: {row['correction_cents']} against a receipt of "
-        f"{row['original_cents']}"
+        f"{row['correction_id']}: {format_cents(row['correction_cents'])} against a receipt of "
+        f"{format_cents(row['original_cents'])}"
         for row in rows
     )
     total = connection.execute(

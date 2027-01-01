@@ -309,8 +309,27 @@ def test_an_imported_count_row_outside_the_session_is_refused(
         == 1
     )
     output = capsys.readouterr().out
-    assert "recorded 1" in output
+    assert "recorded 0" in output
     assert "line 3" in output
+    sheet.write_text("type,counted\nCRATE,98\n", encoding="utf-8")
+    assert (
+        entrypoint(
+            [
+                "--db",
+                str(database.path),
+                "--at",
+                AT,
+                "--actor",
+                SIGNER,
+                "counts",
+                "import",
+                session.id,
+                str(sheet),
+            ]
+        )
+        == 0
+    )
+    assert "recorded 1" in capsys.readouterr().out
 
 
 def test_a_count_of_a_retired_type_is_refused_like_an_issue(
