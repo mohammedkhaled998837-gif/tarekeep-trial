@@ -264,7 +264,7 @@ def test_every_grouped_report_writes_its_own_spreadsheet(
     cases = [
         (("reports", "cash"), "month_end,cash_held,deposit_owed,gap"),
         (("reports", "payables"), "code,refundable,oldest_payment,days,bucket"),
-        (("reports", "payouts"), "run,opened_on,parties,paid,note"),
+        (("reports", "payouts"), "run,opened_on,parties,paid,state,note"),
         (("reports", "overrides", "--by-actor"), "signed_by,decisions,containers"),
         (("reports", "overrides", "--by-party"), "party,decisions,containers"),
         (("reports", "reversals", "--by-actor"), "signed_by,corrections,containers"),

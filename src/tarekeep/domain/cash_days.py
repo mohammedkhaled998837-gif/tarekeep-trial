@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from tarekeep.clock import parse_iso_date, to_iso_date
-from tarekeep.domain.settlements import COLLECTED
+from tarekeep.domain.settlement_queries import cash_held_as_of, live_settlement
 
 
 @dataclass(frozen=True)
@@ -25,11 +25,18 @@ class CashDay:
     refunded_cents: int
     balance_cents: int
     receipts: int
+    forfeited_cents: int
+    correction_cents: int
 
     @property
     def net_cents(self) -> int:
         """What the day added to or took from the deposit cash."""
-        return self.collected_cents - self.refunded_cents
+        return (
+            self.collected_cents
+            - self.refunded_cents
+            + self.correction_cents
+            - self.forfeited_cents
+        )
 
     def payload(self) -> dict[str, object]:
         """The day as the JSON surface shows it."""
@@ -37,6 +44,8 @@ class CashDay:
             "on": to_iso_date(self.on),
             "collected_cents": self.collected_cents,
             "refunded_cents": self.refunded_cents,
+            "forfeited_cents": self.forfeited_cents,
+            "correction_cents": self.correction_cents,
             "net_cents": self.net_cents,
             "balance_cents": self.balance_cents,
             "receipts": self.receipts,
@@ -76,46 +85,39 @@ def cash_days(
     party_id: str | None = None,
 ) -> CashWalk:
     """Walk the settlements between two days, carrying the balance forward."""
-    opening_clauses = ["occurred_on < :since"]
-    parameters: dict[str, object] = {
-        "since": to_iso_date(since),
-        "until": to_iso_date(until),
-        "party_id": party_id,
-    }
-    if party_id is not None:
-        opening_clauses.append("party_id = :party_id")
-        parameters["party_id"] = party_id
-    opening = int(
-        connection.execute(
-            f"""
-            SELECT COALESCE(SUM(CASE WHEN kind = 'collected' THEN amount_cents
-                                     ELSE -amount_cents END), 0)
-            FROM settlements
-            WHERE {" AND ".join(opening_clauses)}
-            """,
-            parameters,
-        ).fetchone()[0]
+    opening = (
+        cash_held_as_of(connection, on=since - timedelta(days=1), party_id=party_id)
+        if since > date.min
+        else 0
     )
     rows = connection.execute(
-        """
+        f"""
+        WITH entries AS (
+            SELECT s.occurred_on, s.party_id, s.kind, s.amount_cents,
+                   {live_settlement("s", ":until")} AS live, 0 AS forfeited
+            FROM settlements AS s
+            UNION ALL
+            SELECT occurred_on, party_id, NULL, 0, 0, amount_cents FROM deposit_forfeitures
+        )
         SELECT occurred_on,
-               COALESCE(SUM(CASE WHEN kind = :collected THEN amount_cents ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN kind = :collected THEN 0 ELSE amount_cents END), 0),
-               COUNT(*)
-        FROM settlements
-        WHERE occurred_on >= :since AND occurred_on <= :until
+               SUM(CASE WHEN live AND kind = 'collected' THEN amount_cents ELSE 0 END),
+               SUM(CASE WHEN live AND kind = 'refunded' THEN amount_cents ELSE 0 END),
+               SUM(live), SUM(forfeited),
+               SUM(CASE WHEN live THEN 0 WHEN kind = 'collected' THEN amount_cents
+                        ELSE -amount_cents END)
+        FROM entries
+        WHERE occurred_on BETWEEN :since AND :until
           AND (:party_id IS NULL OR party_id = :party_id)
-        GROUP BY occurred_on
-        ORDER BY occurred_on
+        GROUP BY occurred_on ORDER BY occurred_on
         """,
-        {**parameters, "collected": COLLECTED},
+        {"since": to_iso_date(since), "until": to_iso_date(until), "party_id": party_id},
     ).fetchall()
     running = opening
     days: list[CashDay] = []
     for row in rows:
         collected = int(row[1])
         refunded = int(row[2])
-        running += collected - refunded
+        running += collected - refunded + int(row[5]) - int(row[4])
         days.append(
             CashDay(
                 on=parse_iso_date(str(row[0]), field="occurred_on"),
@@ -123,6 +125,8 @@ def cash_days(
                 refunded_cents=refunded,
                 balance_cents=running,
                 receipts=int(row[3]),
+                forfeited_cents=int(row[4]),
+                correction_cents=int(row[5]),
             )
         )
     return CashWalk(since=since, until=until, opening_cents=opening, days=tuple(days))

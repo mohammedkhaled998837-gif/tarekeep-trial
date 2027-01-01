@@ -75,7 +75,7 @@ def party_months(
                        WHERE h.issue_movement_id = m.id
                    ), 0) AS value_cents
             FROM movements AS m
-            WHERE {live_movement("m")}
+            WHERE {live_movement("m", ":until")}
               AND m.kind = 'issue'
               AND m.to_party_id IS NOT NULL
               AND m.occurred_on >= :since
@@ -86,7 +86,7 @@ def party_months(
                    s.party_id AS party_id,
                    COALESCE(SUM(s.amount_cents), 0) AS collected_cents
             FROM settlements AS s
-            WHERE {live_collected("s")}
+            WHERE {live_collected("s", ":until")}
               AND s.occurred_on >= :since
               AND s.occurred_on <= :until
             GROUP BY month, s.party_id

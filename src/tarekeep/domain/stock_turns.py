@@ -13,6 +13,7 @@ from datetime import date
 
 from tarekeep.clock import to_iso_date
 from tarekeep.domain.holding_queries import pool_on_site_as_of
+from tarekeep.domain.movement_records import live_movement
 
 
 @dataclass(frozen=True)
@@ -48,10 +49,11 @@ def stock_turns(connection: sqlite3.Connection, *, since: date, until: date) -> 
     December's shelf would flatter a type that has been emptying since.
     """
     rows = connection.execute(
-        """
+        f"""
         SELECT t.id, t.code, t.name,
                COALESCE((SELECT SUM(m.quantity) FROM movements AS m
                          WHERE m.type_id = t.id AND m.kind = 'issue'
+                           AND {live_movement("m", ":until")}
                            AND m.occurred_on >= :since AND m.occurred_on <= :until), 0)
         FROM container_types AS t
         WHERE t.active = 1

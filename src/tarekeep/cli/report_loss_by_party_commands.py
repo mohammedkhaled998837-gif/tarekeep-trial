@@ -2,31 +2,24 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.dates import day_or_today, refuse_backwards
-from tarekeep.cli.output import Report, emit, table
+from tarekeep.cli.dates import period_options, report_period
 from tarekeep.cli.report_commands import reports
-from tarekeep.clock import parse_iso_date
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.loss_by_party import losses_by_party
 
 
 @reports.command("loss-by-party")
-@click.option("--since", "since_text", required=True, help="First day of the period.")
-@click.option("--until", "until_text", default=None, help="Last day; today by default.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@period_options("First day of the period.")
+@csv_option
 @click.pass_obj
 def loss_by_party_report(
     context: AppContext, since_text: str, until_text: str | None, out_path: str | None
 ) -> None:
     """Containers that left the pool in the period, by customer, the worst first."""
-    since = parse_iso_date(since_text, field="since")
-    until = day_or_today(context, until_text, field="until")
-    refuse_backwards(since, until)
+    since, until = report_period(context, since_text, until_text)
     found = losses_by_party(context.database.connection, since=since, until=until)
     rows = [
         (
@@ -40,28 +33,23 @@ def loss_by_party_report(
         )
         for item in found
     ]
-    lines = list(table(("PARTY", "NAME", "LOST", "DAMAGED", "SCRAPPED", "ENTRIES", "TOTAL"), rows))
-    if not rows:
-        lines.append(f"nothing left the pool between {since.isoformat()} and {until.isoformat()}")
-    else:
-        worst = found[0]
-        lines.append("")
-        lines.append(
-            f"{sum(item.total for item in found)} container(s) lost, {worst.party_code} the worst "
-            f"with {worst.total}"
+    total = sum(item.total for item in found)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PARTY", "NAME", "LOST", "DAMAGED", "SCRAPPED", "ENTRIES", "TOTAL"),
+        csv_headers=("party", "name", "lost", "damaged", "scrapped", "entries", "total"),
+        empty=f"nothing left the pool between {since.isoformat()} and {until.isoformat()}",
+        closing=(
+            f"{total} container(s) lost, {found[0].party_code} the worst with {found[0].total}",
         )
-    payload: dict[str, object] = {
-        "since": since.isoformat(),
-        "until": until.isoformat(),
-        "total": sum(item.total for item in found),
-        "parties": [item.payload() for item in found],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("party", "name", "lost", "damaged", "scrapped", "entries", "total"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+        if found
+        else (),
+        payload={
+            "since": since.isoformat(),
+            "until": until.isoformat(),
+            "total": total,
+            "parties": [item.payload() for item in found],
+        },
+    )

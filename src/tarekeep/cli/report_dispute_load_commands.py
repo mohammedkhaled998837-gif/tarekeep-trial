@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.dispute_load import open_disputes
 from tarekeep.errors import InputError
 from tarekeep.money import format_cents
@@ -24,7 +21,7 @@ from tarekeep.money import format_cents
     show_default=True,
     help="Only disputes open at least this many days.",
 )
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def dispute_load_report(context: AppContext, over_days: int, out_path: str | None) -> None:
     """Every open dispute, the oldest first, with the money behind the statement."""
@@ -44,25 +41,22 @@ def dispute_load_report(context: AppContext, over_days: int, out_path: str | Non
         )
         for item in found
     ]
-    lines = list(table(("DISPUTE", "PARTY", "STATEMENT", "RAISED", "DAYS OPEN", "VALUE"), rows))
-    lines.append("")
-    lines.append(
-        f"{len(found)} dispute(s) open over {format_cents(sum(i.closing_cents for i in found))} "
-        f"of statements"
-        if found
-        else "no dispute is waiting for a decision"
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("DISPUTE", "PARTY", "STATEMENT", "RAISED", "DAYS OPEN", "VALUE"),
+        csv_headers=("dispute", "party", "statement", "raised", "days_open", "value"),
+        closing=(
+            f"{len(found)} dispute(s) open over "
+            f"{format_cents(sum(i.closing_cents for i in found))} "
+            f"of statements"
+            if found
+            else "no dispute is waiting for a decision",
+        ),
+        payload={
+            "disputes": [item.payload() for item in found],
+            "count": len(found),
+            "closing_cents": sum(item.closing_cents for item in found),
+        },
     )
-    payload: dict[str, object] = {
-        "disputes": [item.payload() for item in found],
-        "count": len(found),
-        "closing_cents": sum(item.closing_cents for item in found),
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("dispute", "party", "statement", "raised", "days_open", "value"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)

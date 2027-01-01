@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.reopened_periods import reopened_periods
 
 
 @reports.command("reopened-periods")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def reopened_period_report(context: AppContext, out_path: str | None) -> None:
     """Every close that was lifted, the newest reopen first, with who and why."""
@@ -30,22 +27,16 @@ def reopened_period_report(context: AppContext, out_path: str | None) -> None:
         )
         for item in found
     ]
-    lines = list(table(("PERIOD", "CLOSED", "BY", "REOPENED", "BY", "WHY"), rows))
-    if not rows:
-        lines.append("no closed period has been opened again")
-    else:
-        lines.append("")
-        lines.append(f"{len(found)} reopen(s) on the book")
-    payload: dict[str, object] = {
-        "count": len(found),
-        "periods": [item.payload() for item in found],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("period", "closed", "closed_by", "reopened", "reopened_by", "reason"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PERIOD", "CLOSED", "BY", "REOPENED", "BY", "WHY"),
+        csv_headers=("period", "closed", "closed_by", "reopened", "reopened_by", "reason"),
+        empty="no closed period has been opened again",
+        closing=(f"{len(found)} reopen(s) on the book",),
+        payload={
+            "count": len(found),
+            "periods": [item.payload() for item in found],
+        },
+    )

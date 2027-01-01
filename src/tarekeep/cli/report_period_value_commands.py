@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.period_value import period_values
 from tarekeep.errors import InputError
 from tarekeep.money import format_cents
@@ -17,7 +14,7 @@ from tarekeep.money import format_cents
 
 @reports.command("closed-periods")
 @click.option("--limit", type=int, default=24, show_default=True, help="How many periods to read.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def closed_periods_report(context: AppContext, limit: int, out_path: str | None) -> None:
     """The closed periods, newest first, with what each one came to."""
@@ -37,32 +34,26 @@ def closed_periods_report(context: AppContext, limit: int, out_path: str | None)
         )
         for item in found
     ]
-    lines = list(
-        table(("PERIOD", "CLOSED", "BY", "MOVES", "CONTAINERS", "NET", "STATEMENTS", "STATE"), rows)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PERIOD", "CLOSED", "BY", "MOVES", "CONTAINERS", "NET", "STATEMENTS", "STATE"),
+        csv_headers=(
+            "period",
+            "closed_on",
+            "closed_by",
+            "movements",
+            "containers",
+            "net",
+            "statements",
+            "state",
+        ),
+        closing=(
+            f"{len(found)} closed period(s) read" if found else "no period has been closed yet",
+        ),
+        payload={
+            "periods": [item.payload() for item in found],
+            "count": len(found),
+        },
     )
-    lines.append("")
-    lines.append(
-        f"{len(found)} closed period(s) read" if found else "no period has been closed yet"
-    )
-    payload: dict[str, object] = {
-        "periods": [item.payload() for item in found],
-        "count": len(found),
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=(
-                "period",
-                "closed_on",
-                "closed_by",
-                "movements",
-                "containers",
-                "net",
-                "statements",
-                "state",
-            ),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)

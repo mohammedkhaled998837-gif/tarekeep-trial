@@ -66,7 +66,7 @@ def depot(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Path:
             "settle",
             "GOOD",
             "--amount",
-            "250.00",
+            "300.00",
             "--collected",
             "--on",
             "2026-12-03",
@@ -109,7 +109,7 @@ def test_the_runway_is_read_from_the_refund_pace(
 def test_the_holding_is_read_at_the_end_of_the_window(
     depot: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Crates given back inside the window still carried deposit at its start."""
+    """A stock return alone leaves cash in the drawer until a payment goes out."""
     assert (
         run(
             depot,
@@ -156,7 +156,7 @@ def test_the_holding_is_read_at_the_end_of_the_window(
         == 0
     )
     late = json.loads(capsys.readouterr().out)
-    assert late["parties"][0]["held_cents"] == 3000
+    assert late["parties"][0]["held_cents"] == 5000
 
 
 def test_a_customer_that_never_refunded_has_no_runway(

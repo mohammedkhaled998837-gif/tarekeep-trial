@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.late_returns import late_returns
 from tarekeep.errors import InputError
 from tarekeep.money import format_cents
@@ -24,7 +21,7 @@ from tarekeep.money import format_cents
     show_default=True,
     help="Days out before a lot counts as late.",
 )
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def late_returns_report(context: AppContext, over_days: int, out_path: str | None) -> None:
     """The lots that have been out with customers past the threshold, oldest first."""
@@ -44,26 +41,22 @@ def late_returns_report(context: AppContext, over_days: int, out_path: str | Non
         )
         for item in found
     ]
-    lines = list(table(("PARTY", "TYPE", "QTY", "ISSUED", "DAYS OUT", "VALUE", "REACH"), rows))
-    lines.append("")
-    lines.append(
-        f"{len(found)} lot(s) late, {sum(item.quantity for item in found)} container(s) "
-        f"worth {format_cents(sum(item.value_cents for item in found))}"
-        if found
-        else f"nothing has been out longer than {over_days} days"
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PARTY", "TYPE", "QTY", "ISSUED", "DAYS OUT", "VALUE", "REACH"),
+        csv_headers=("party", "type", "quantity", "issued_on", "days_out", "value", "reach"),
+        closing=(
+            f"{len(found)} lot(s) late, {sum(item.quantity for item in found)} container(s) "
+            f"worth {format_cents(sum(item.value_cents for item in found))}"
+            if found
+            else f"nothing has been out longer than {over_days} days",
+        ),
+        payload={
+            "late": [item.payload() for item in found],
+            "count": len(found),
+            "quantity": sum(item.quantity for item in found),
+            "value_cents": sum(item.value_cents for item in found),
+        },
     )
-    payload: dict[str, object] = {
-        "late": [item.payload() for item in found],
-        "count": len(found),
-        "quantity": sum(item.quantity for item in found),
-        "value_cents": sum(item.value_cents for item in found),
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("party", "type", "quantity", "issued_on", "days_out", "value", "reach"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)

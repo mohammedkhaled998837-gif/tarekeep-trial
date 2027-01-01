@@ -11,6 +11,8 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
+from tarekeep.domain.holding_queries import SERIAL_STATES
+
 
 @dataclass(frozen=True)
 class InService:
@@ -41,13 +43,14 @@ def container_age(
 ) -> tuple[InService, ...]:
     """Serials still in service, the oldest first, narrowed by the threshold."""
     rows = connection.execute(
-        """
+        f"""
         SELECT c.serial, t.code, c.state, c.acquired_on
-        FROM containers AS c
+        FROM ({SERIAL_STATES}) AS c
         JOIN container_types AS t ON t.id = c.type_id
-        WHERE c.retired_on IS NULL
+        WHERE c.state != 'scrapped'
         ORDER BY c.acquired_on, c.serial
-        """
+        """,
+        {"as_of": on.isoformat()},
     ).fetchall()
     out = tuple(
         InService(

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.settlement_queries import live_settlement
 from tarekeep.domain.settlements import COLLECTED, PAYMENT_METHODS
 
 UNRECORDED = "unrecorded"
@@ -57,7 +58,11 @@ def takings_by_method(
     tag: str | None = None,
 ) -> Takings:
     """Read the settlements between two days, one row per method."""
-    clauses = ["occurred_on >= :since", "occurred_on <= :until"]
+    clauses = [
+        "occurred_on >= :since",
+        "occurred_on <= :until",
+        live_settlement("settlements", ":until"),
+    ]
     parameters: dict[str, object] = {"since": to_iso_date(since), "until": to_iso_date(until)}
     if party_id is not None:
         clauses.append("party_id = :party_id")

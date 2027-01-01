@@ -78,7 +78,10 @@ def to_iso_date(day: date) -> str:
 def parse_iso_date(text: str, *, field: str = "date") -> date:
     """Parse a ``YYYY-MM-DD`` calendar date."""
     try:
-        return date.fromisoformat(text.strip())
+        day = date.fromisoformat(text.strip())
+        if day.isoformat() != text.strip():
+            raise ValueError
+        return day
     except ValueError as exc:
         raise InputError(
             f"{field} must be a calendar date written YYYY-MM-DD",

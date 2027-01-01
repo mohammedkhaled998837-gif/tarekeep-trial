@@ -2,39 +2,26 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.dates import day_or_today, require_months
-from tarekeep.cli.output import Report, emit, table
+from tarekeep.cli.dates import months_option, trend_end, trend_until
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.collection_trend import DEFAULT_MONTHS, collection_trend
 from tarekeep.money import format_cents
 
 
 @reports.command("collection-trend")
-@click.option(
-    "--months",
-    "months",
-    type=int,
-    default=DEFAULT_MONTHS,
-    show_default=True,
-    help="How many months back to read.",
-)
-@click.option(
-    "--until", "until_text", default=None, help="Day to read back from; today by default."
-)
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@months_option(DEFAULT_MONTHS)
+@trend_until
+@csv_option
 @click.pass_obj
 def collection_trend_report(
     context: AppContext, months: int, until_text: str | None, out_path: str | None
 ) -> None:
     """Deposit charged against cash collected at each of the last month ends."""
-    until = day_or_today(context, until_text, field="until")
-    require_months(months)
+    until = trend_end(context, until_text, months)
     found = collection_trend(context.database.connection, until=until, months=months)
     rows = [
         (
@@ -46,7 +33,7 @@ def collection_trend_report(
         )
         for item in found
     ]
-    lines = list(table(("MONTH", "CHARGED", "COLLECTED", "REFUNDED", "RATE"), rows))
+    lines = []
     charged_months = [item for item in found if item.charged_cents > 0]
     if not charged_months:
         lines.append(f"no deposit was charged or collected in the last {months} month(s)")
@@ -54,17 +41,16 @@ def collection_trend_report(
         worst = min(charged_months, key=lambda item: item.rate)
         lines.append("")
         lines.append(f"weakest month: {worst.month} at {worst.rate:.0%}")
-    payload: dict[str, object] = {
-        "until": until.isoformat(),
-        "months": months,
-        "points": [item.payload() for item in found],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("month", "charged", "collected", "refunded", "rate"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("MONTH", "CHARGED", "COLLECTED", "REFUNDED", "RATE"),
+        csv_headers=("month", "charged", "collected", "refunded", "rate"),
+        footer=lines,
+        payload={
+            "until": until.isoformat(),
+            "months": months,
+            "points": [item.payload() for item in found],
+        },
+    )

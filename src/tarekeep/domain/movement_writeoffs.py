@@ -40,6 +40,7 @@ def write_off(
     quantity: int | None = None,
     reference: str | None = None,
     note: str | None = None,
+    allow_duplicate: bool = False,
 ) -> Movement:
     """Record containers as lost; the deposit they carried is forfeited."""
     require_capability(actor, Capability.RECORD_MOVEMENT)
@@ -51,6 +52,16 @@ def write_off(
         quantity=quantity,
     )
     party = party_of(target)
+    if not allow_duplicate:
+        movement_records.check_docket(
+            connection,
+            kind=MovementKind.LOSS,
+            party_id=party.id,
+            type_id=target.container_type.id,
+            quantity=target.quantity,
+            reference=reference,
+            on=occurred_on,
+        )
     custody.require_held_by_then(connection, target=target, occurred_on=occurred_on)
     movement = movement_records.insert(
         connection,

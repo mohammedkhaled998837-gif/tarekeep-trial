@@ -28,23 +28,50 @@ def require_held_by_then(
 
     The balances say what a party holds now, so a return or a write-off dated before the issue that
     put the stock in their hands passes the balance check and lands in the ledger ahead of the
-    delivery it undoes. Only pooled stock is checked here: a serial container carries its own issue
-    movement, which the custody step already reads.
+    delivery it undoes. Stock handed over by another party counts from the day of the transfer.
+    Only pooled stock is checked here: a serial container carries its own issue movement, which the
+    custody step already reads.
     """
+    party = party_of(target)
+    lost = next((c.id for c in target.containers if c.state is ContainerState.LOST), None)
+    if lost or (
+        not target.serialised
+        and pool_balances.balance_at(
+            connection, type_id=target.container_type.id, party_id=party.id
+        )
+        < target.quantity
+    ):
+        loss = connection.execute(
+            f"""SELECT m.id, m.quantity FROM movements AS m
+                WHERE m.kind='loss' AND m.from_party_id=:party AND m.type_id=:type
+                  AND (:serial IS NULL OR EXISTS (
+                      SELECT 1 FROM movement_containers AS c
+                      WHERE c.movement_id=m.id AND c.container_id=:serial))
+                  AND {movement_records.live_movement("m")}
+                ORDER BY m.occurred_on DESC, m.id DESC LIMIT 1""",
+            {"party": party.id, "type": target.container_type.id, "serial": lost},
+        ).fetchone()
+        if loss:
+            raise RuleViolation(
+                f"{party.code} has a loss of {loss[1]} {target.container_type.code} on {loss[0]}. "
+                f'If found, use movements reverse {loss[0]} --reason "found" --on {occurred_on} '
+                "before recording the return.",
+                code="movement.written_off",
+                movement=str(loss[0]),
+            )
     if target.serialised:
         return
-    party = party_of(target)
     row = connection.execute(
         """
         SELECT MIN(occurred_on) FROM movements
-        WHERE kind = 'issue' AND to_party_id = ? AND type_id = ?
+        WHERE kind IN ('issue', 'transfer') AND to_party_id = ? AND type_id = ?
         """,
         (party.id, target.container_type.id),
     ).fetchone()
     first = None if row is None or row[0] is None else date.fromisoformat(str(row[0])[:10])
     if first is None or occurred_on < first:
         raise RuleViolation(
-            f"{party.code} was first issued {target.container_type.code} on "
+            f"{party.code} first held {target.container_type.code} on "
             f"{first.isoformat() if first else 'no day'}, so none could come back on "
             f"{occurred_on.isoformat()}",
             code="movement.before_issue",

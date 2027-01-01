@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-import sys
-from datetime import timedelta
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.dates import day_or_today, refuse_backwards
-from tarekeep.cli.output import Report, emit, table
+from tarekeep.cli.dates import trailing_period
 from tarekeep.cli.report_commands import reports
-from tarekeep.clock import parse_iso_date
+from tarekeep.cli.report_output import finish_report
 from tarekeep.domain.cash_days import cash_days
 from tarekeep.domain.parties import require_party
 from tarekeep.money import format_cents
@@ -33,13 +28,7 @@ def daily_cash(
 ) -> None:
     """Deposit money in and out each day, with the balance it left."""
     connection = context.database.connection
-    until = day_or_today(context, until_text, field="until")
-    since = (
-        until - timedelta(days=14)
-        if since_text is None
-        else parse_iso_date(since_text, field="since")
-    )
-    refuse_backwards(since, until)
+    since, until = trailing_period(context, since_text, until_text, days=14)
     only_party = None if party_reference is None else require_party(connection, party_reference)
     walk = cash_days(
         connection,
@@ -52,29 +41,28 @@ def daily_cash(
             day.on.isoformat(),
             format_cents(day.collected_cents),
             format_cents(day.refunded_cents),
+            format_cents(day.forfeited_cents),
+            format_cents(day.correction_cents),
             format_cents(day.net_cents),
             format_cents(day.balance_cents),
             str(day.receipts),
         )
         for day in walk.days
     ]
-    lines = list(table(("DAY", "IN", "OUT", "NET", "BALANCE", "RECEIPTS"), rows))
-    lines.append("")
-    if walk.days:
-        lines.append(f"opened at {format_cents(walk.opening_cents)}")
-        lines.append(f"closed at {format_cents(walk.closing_cents)}")
-    else:
-        lines.append(
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("DAY", "IN", "OUT", "FORFEITED", "CORRECTIONS", "NET", "BALANCE", "RECEIPTS"),
+        csv_headers=("day", "in", "out", "forfeited", "corrections", "net", "balance", "receipts"),
+        closing=(
+            f"opened at {format_cents(walk.opening_cents)}",
+            f"closed at {format_cents(walk.closing_cents)}",
+        )
+        if walk.days
+        else (
             f"no deposit money moved between {since.isoformat()} and {until.isoformat()}; "
-            f"the book holds {format_cents(walk.opening_cents)}"
-        )
-    payload: dict[str, object] = walk.payload()
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("day", "in", "out", "net", "balance", "receipts"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+            f"the book holds {format_cents(walk.opening_cents)}",
+        ),
+        payload=walk.payload(),
+    )

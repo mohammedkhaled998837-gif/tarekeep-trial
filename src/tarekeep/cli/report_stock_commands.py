@@ -6,16 +6,14 @@ capped customer has left, and how old the deposit behind them is.
 
 from __future__ import annotations
 
-import sys
 from datetime import date
 
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.dates import day_or_today
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain import ageing, audit
 from tarekeep.domain.holding_queries import liability_as_of
 from tarekeep.domain.parties import list_parties, require_party
@@ -37,7 +35,7 @@ from tarekeep.money import format_cents
     is_flag=True,
     help="Count the signed changes per person instead of listing them.",
 )
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def trail(
     context: AppContext,
@@ -60,19 +58,20 @@ def trail(
             connection, since=since, until=until, entity_type=entity_type
         )
         actor_rows = [(name, str(events)) for name, events in counted]
-        lines = list(table(("SIGNED BY", "CHANGES"), actor_rows))
-        if not actor_rows:
-            lines.append("nothing on the record matches that")
         payload = {
             "by": "actor",
             "count": len(actor_rows),
             "actors": [{"signed_by": name, "events": events} for name, events in counted],
         }
-        if out_path is not None:
-            target = write_csv(out_path, headers=("signed_by", "events"), rows=actor_rows)
-            payload["written"] = str(target)
-            lines.append(f"wrote {len(actor_rows)} row(s) to {target}")
-        emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+        finish_report(
+            context,
+            rows=actor_rows,
+            headers=("SIGNED BY", "CHANGES"),
+            csv_headers=("signed_by", "events"),
+            empty="nothing on the record matches that",
+            payload=payload,
+            out_path=out_path,
+        )
         return
     found = audit.trail(
         connection,
@@ -93,19 +92,20 @@ def trail(
         )
         for event in found
     ]
-    lines = list(table(("AT", "ACTION", "ENTITY", "ACTOR"), rows))
-    if not rows:
-        lines.append("nothing on the record matches that")
     payload = {
         "count": len(rows),
         "limit": limit,
         "events": [event.payload() for event in found],
     }
-    if out_path is not None:
-        target = write_csv(out_path, headers=("at", "action", "entity", "actor_id"), rows=rows)
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("AT", "ACTION", "ENTITY", "ACTOR"),
+        csv_headers=("at", "action", "entity", "actor_id"),
+        empty="nothing on the record matches that",
+        payload=payload,
+    )
 
 
 @reports.command("headroom")
@@ -123,7 +123,7 @@ def trail(
     help="Only the parties with no room left under the cap.",
 )
 @click.option("--tag", "tag", default=None, help="Only the customers carrying this label.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def headroom(
     context: AppContext,
@@ -175,24 +175,22 @@ def headroom(
                 "since": since.isoformat(),
             }
         )
-    lines = list(table(("CODE", "EXPOSURE", "LIMIT", "HEADROOM", "SINCE"), rows))
-    if not rows:
-        if over_only:
-            lines.append("no party is over its cap")
-        elif no_room:
-            lines.append("every capped party still has room")
-        else:
-            lines.append("no party carries a cap")
+    if over_only:
+        empty = "no party is over its cap"
+    elif no_room:
+        empty = "every capped party still has room"
+    else:
+        empty = "no party carries a cap"
     payload = {"as_of": on.isoformat(), "parties": entries, "count": len(rows)}
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("code", "exposure", "limit", "headroom", "since"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("CODE", "EXPOSURE", "LIMIT", "HEADROOM", "SINCE"),
+        csv_headers=("code", "exposure", "limit", "headroom", "since"),
+        empty=empty,
+        payload=payload,
+    )
 
 
 @reports.command("ageing")
@@ -235,12 +233,14 @@ def ageing_report(
             for label, _ in ageing.BUCKETS
         ],
     }
-    lines = list(table(("AGE (DAYS)", "QTY", "VALUE"), rows))
-    if out_path is not None:
-        target = write_csv(out_path, headers=("bucket", "quantity", "value"), rows=rows)
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("AGE (DAYS)", "QTY", "VALUE"),
+        csv_headers=("bucket", "quantity", "value"),
+        payload=payload,
+    )
 
 
 def _ageing_by(context: AppContext, *, as_of: date, by: str, out_path: str | None) -> None:
@@ -275,13 +275,11 @@ def _ageing_by(context: AppContext, *, as_of: date, by: str, out_path: str | Non
             for group in groups
         ],
     }
-    lines = list(table(("CODE", "NAME", *labels, "TOTAL"), rows))
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("code", "name", *labels, "total"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("CODE", "NAME", *labels, "TOTAL"),
+        csv_headers=("code", "name", *labels, "total"),
+        payload=payload,
+    )

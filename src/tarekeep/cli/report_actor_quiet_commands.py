@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.dates import day_or_today
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.actor_quiet import quiet_actors
 
 
@@ -23,7 +20,7 @@ from tarekeep.domain.actor_quiet import quiet_actors
     help="Only the actors who have recorded nothing for at least this many days.",
 )
 @click.option("--as-of", "as_of_text", default=None, help="The day to age against; today.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def quiet_actor_report(
     context: AppContext, over_days: int | None, as_of_text: str | None, out_path: str | None
@@ -42,25 +39,19 @@ def quiet_actor_report(
         )
         for item in found
     ]
-    lines = list(table(("ACTOR", "ROLE", "ACTIVE", "LAST RECORD", "DAYS", "RECORDS"), rows))
-    if not rows:
-        lines.append("every actor has recorded something recently")
-    else:
-        silent = [item for item in found if item.records == 0]
-        lines.append("")
-        lines.append(f"{len(found)} actor(s), {len(silent)} who never recorded anything")
-    payload: dict[str, object] = {
-        "as_of": on.isoformat(),
-        "count": len(found),
-        "silent": sum(1 for item in found if item.records == 0),
-        "actors": [item.payload(on) for item in found],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("actor", "role", "active", "last_record", "days", "records"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    silent = [item for item in found if item.records == 0]
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("ACTOR", "ROLE", "ACTIVE", "LAST RECORD", "DAYS", "RECORDS"),
+        csv_headers=("actor", "role", "active", "last_record", "days", "records"),
+        empty="every actor has recorded something recently",
+        closing=(f"{len(found)} actor(s), {len(silent)} who never recorded anything",),
+        payload={
+            "as_of": on.isoformat(),
+            "count": len(found),
+            "silent": len(silent),
+            "actors": [item.payload(on) for item in found],
+        },
+    )

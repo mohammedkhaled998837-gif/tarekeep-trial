@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.movement_records import live_movement
 
 PERCENT = 100.0
 
@@ -46,12 +47,12 @@ def override_rates(
 ) -> tuple[OverrideRate, ...]:
     """Every customer issued stock in the period, the highest override rate first."""
     rows = connection.execute(
-        """
+        f"""
         SELECT p.code, p.name, COUNT(*),
                COALESCE(SUM(CASE WHEN m.over_cap_note IS NOT NULL THEN 1 ELSE 0 END), 0)
         FROM movements AS m
         JOIN parties AS p ON p.id = m.to_party_id
-        WHERE m.kind = 'issue'
+        WHERE m.kind = 'issue' AND {live_movement("m", ":until")}
           AND m.occurred_on >= :since AND m.occurred_on <= :until
         GROUP BY p.id
         """,

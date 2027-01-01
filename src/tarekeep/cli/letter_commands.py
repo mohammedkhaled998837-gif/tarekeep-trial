@@ -14,11 +14,10 @@ from datetime import date
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.dates import day_or_today, refuse_backwards
+from tarekeep.cli.dates import day_or_today, period_options, report_period
 from tarekeep.cli.letter_group import letters
 from tarekeep.cli.letter_page import write_page
 from tarekeep.cli.output import Report, emit
-from tarekeep.clock import parse_iso_date
 from tarekeep.domain import counts
 from tarekeep.domain.cap_letter import cap_letter
 from tarekeep.domain.count_request import count_request
@@ -91,6 +90,8 @@ def handover(context: AppContext, on_text: str | None, out_path: str) -> None:
                 "bytes": len(body),
                 "on": on.isoformat(),
                 "movements": facts.movements,
+                "collected_cents": facts.collected_cents,
+                "refunded_cents": facts.refunded_cents,
                 "attention": [what for what, _ in attention],
             },
             lines=(
@@ -174,6 +175,7 @@ def receipt(context: AppContext, settlement_id: str, out_path: str) -> None:
                 "written": str(target),
                 "bytes": len(body),
                 "settlement": facts.settlement_id,
+                "held_cents": facts.held_cents,
                 "party": facts.party_code,
                 "amount_cents": facts.amount_cents,
             },
@@ -243,17 +245,14 @@ def overdue(context: AppContext, over_days: int, on_text: str | None, out_path: 
 
 
 @letters.command("statement-run")
-@click.option("--since", "since_text", required=True, help="First period end in the run.")
-@click.option("--until", "until_text", default=None, help="Last period end; today by default.")
+@period_options("First period end in the run.", "Last period end; today by default.")
 @click.option("--out", "out_path", required=True, help="HTML file to write.")
 @click.pass_obj
 def statement_run(
     context: AppContext, since_text: str, until_text: str | None, out_path: str
 ) -> None:
     """Write the covering note that goes out with a run of statements."""
-    since = parse_iso_date(since_text, field="since")
-    until = day_or_today(context, until_text, field="until")
-    refuse_backwards(since, until)
+    since, until = report_period(context, since_text, until_text)
     body, lines = statement_cover(context.database.connection, since=since, until=until)
     target = write_page(out_path, body)
     emit(
@@ -391,7 +390,7 @@ def refund(
         settlement_id=settlement_id,
     )
     target = write_page(out_path, body)
-    held = sum(lot.value_cents for lot in lots)
+    held = facts.held_cents
     emit(
         Report(
             payload={
@@ -493,17 +492,14 @@ def demand_run_page(context: AppContext, on_text: str | None, out_path: str) -> 
 
 
 @letters.command("writeoff-run")
-@click.option("--since", "since_text", required=True, help="First day of the period.")
-@click.option("--until", "until_text", default=None, help="Last day; today by default.")
+@period_options("First day of the period.")
 @click.option("--out", "out_path", required=True, help="HTML file to write.")
 @click.pass_obj
 def writeoff_run_page(
     context: AppContext, since_text: str, until_text: str | None, out_path: str
 ) -> None:
     """Write the page that records the aged stock written off in a period."""
-    since = parse_iso_date(since_text, field="since")
-    until = day_or_today(context, until_text, field="until")
-    refuse_backwards(since, until)
+    since, until = report_period(context, since_text, until_text)
     body, runs = writeoff_run_note(context.database.connection, since=since, until=until)
     target = write_page(out_path, body)
     total = sum(item.value_cents for item in runs)

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import parse_iso_date, to_iso_date
+from tarekeep.domain.movement_records import live_movement
 
 
 @dataclass(frozen=True)
@@ -67,13 +68,19 @@ def rate_changes(connection: sqlite3.Connection, *, since: date, until: date) ->
         code = str(row[0])
         effective = parse_iso_date(str(row[2])[:10], field="effective_from")
         issued, quantity = connection.execute(
-            """
-            SELECT COUNT(*), COALESCE(SUM(quantity_issued), 0)
+            f"""
+            SELECT COUNT(DISTINCT m.id), COALESCE(SUM(h.quantity_issued), 0)
             FROM deposit_holdings AS h
+            JOIN movements AS m ON m.id = h.issue_movement_id AND m.kind = 'issue'
             JOIN container_types AS t ON t.id = h.type_id
-            WHERE t.code = ? AND h.issued_on >= ?
+            WHERE t.code = :code AND h.issued_on >= :since AND m.occurred_on <= :until
+              AND {live_movement("m", ":until")}
+              AND NOT EXISTS (
+                  SELECT 1 FROM deposit_rates AS later
+                  WHERE later.container_type_id = t.id
+                    AND later.effective_from > :since AND later.effective_from <= h.issued_on)
             """,
-            (code, to_iso_date(effective)),
+            {"code": code, "since": to_iso_date(effective), "until": to_iso_date(until)},
         ).fetchone()
         out.append(
             RateChange(

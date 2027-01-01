@@ -232,8 +232,8 @@ def test_the_rows_can_be_written_as_csv(
     payload = json.loads(capsys.readouterr().out)
     assert payload["written"] == str(target)
     written = target.read_text(encoding="utf-8").splitlines()
-    assert written[0] == "code,name,held,owed,difference"
-    assert written[1].startswith("ACME,Acme,100.00,60.00,40.00")
+    assert written[0] == "code,name,held,forfeited,owed,difference"
+    assert written[1].startswith("ACME,Acme,100.00,0.00,60.00,40.00")
     assert len(written) == 3
 
 

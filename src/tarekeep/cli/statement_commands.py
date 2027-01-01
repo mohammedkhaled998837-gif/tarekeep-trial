@@ -11,6 +11,7 @@ from tarekeep.cli.output import Report, emit, table
 from tarekeep.clock import parse_iso_date
 from tarekeep.domain import statement_delivery, statement_staleness, statements
 from tarekeep.domain.container_types import require_type
+from tarekeep.domain.open_statements import close_statement
 from tarekeep.domain.parties import require_party
 from tarekeep.errors import InputError
 from tarekeep.money import format_cents
@@ -83,6 +84,26 @@ def generate_all(context: AppContext, from_text: str, to_text: str, tag: str | N
     lines.extend(f"failed   {party}: {code}" for party, code in outcome.failed)
     emit(
         Report(payload={"batch": outcome.payload()}, lines=tuple(lines)),
+        as_json=context.as_json,
+        out=sys.stdout,
+    )
+
+
+@statement_group.command("close")
+@click.argument("statement_id")
+@click.option("--reason", required=True, help="Why the statement needs no further payment.")
+@click.pass_obj
+def close(context: AppContext, statement_id: str, reason: str) -> None:
+    """Close an open statement once stock and money have both cleared."""
+    with context.signed_transaction() as (connection, signer):
+        close_statement(
+            connection, context.clock, actor=signer, statement_id=statement_id, reason=reason
+        )
+    emit(
+        Report(
+            payload={"statement_id": statement_id, "closed": True},
+            lines=(f"{statement_id} closed",),
+        ),
         as_json=context.as_json,
         out=sys.stdout,
     )

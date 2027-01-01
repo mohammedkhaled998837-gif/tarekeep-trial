@@ -2,32 +2,25 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.dates import day_or_today, refuse_backwards
-from tarekeep.cli.output import Report, emit, table
+from tarekeep.cli.dates import period_options, report_period
 from tarekeep.cli.report_commands import reports
-from tarekeep.clock import parse_iso_date
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.refund_runway import refund_runways
 from tarekeep.money import format_cents
 
 
 @reports.command("refund-runway")
-@click.option("--since", "since_text", required=True, help="First day refunds are counted from.")
-@click.option("--until", "until_text", default=None, help="Last day; today by default.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@period_options("First day refunds are counted from.")
+@csv_option
 @click.pass_obj
 def refund_runway_report(
     context: AppContext, since_text: str, until_text: str | None, out_path: str | None
 ) -> None:
     """Deposit held per customer against the refund pace, the shortest runway first."""
-    since = parse_iso_date(since_text, field="since")
-    until = day_or_today(context, until_text, field="until")
-    refuse_backwards(since, until)
+    since, until = report_period(context, since_text, until_text)
     found = refund_runways(context.database.connection, since=since, until=until)
     rows = [
         (
@@ -40,34 +33,27 @@ def refund_runway_report(
         )
         for item in found
     ]
-    lines = list(table(("PARTY", "NAME", "HELD", "REFUNDED", "PER DAY", "RUNWAY DAYS"), rows))
-    if not rows:
-        lines.append(
-            f"nothing was held or refunded between {since.isoformat()} and {until.isoformat()}"
-        )
+    shortest = found[0] if found else None
+    if shortest is None or shortest.runway_days is None:
+        summary = f"{len(found)} customer(s) hold deposit, none of them refunding yet"
     else:
-        shortest = found[0]
-        lines.append("")
-        if shortest.runway_days is None:
-            lines.append(f"{len(found)} customer(s) hold deposit, none of them refunding yet")
-        else:
-            lines.append(
-                f"{len(found)} customer(s), {shortest.party_code} the shortest runway at "
-                f"{shortest.runway_days} day(s)"
-            )
-    payload: dict[str, object] = {
-        "since": since.isoformat(),
-        "until": until.isoformat(),
-        "count": len(found),
-        "shortest_days": found[0].runway_days if found else None,
-        "parties": [item.payload() for item in found],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("party", "name", "held_cents", "refunded_cents", "pace_cents", "runway_days"),
-            rows=rows,
+        summary = (
+            f"{len(found)} customer(s), {shortest.party_code} the shortest runway at "
+            f"{shortest.runway_days} day(s)"
         )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PARTY", "NAME", "HELD", "REFUNDED", "PER DAY", "RUNWAY DAYS"),
+        csv_headers=("party", "name", "held", "refunded", "pace", "runway_days"),
+        empty=(f"nothing was held or refunded between {since.isoformat()} and {until.isoformat()}"),
+        closing=(summary,),
+        payload={
+            "since": since.isoformat(),
+            "until": until.isoformat(),
+            "count": len(found),
+            "shortest_days": found[0].runway_days if found else None,
+            "parties": [item.payload() for item in found],
+        },
+    )

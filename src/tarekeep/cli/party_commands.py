@@ -10,8 +10,8 @@ from typing import Any
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.output import Report, emit, table, yes_no
+from tarekeep.cli.report_output import finish_report
 from tarekeep.domain import party_rates, settlements
 from tarekeep.domain.container_types import require_type
 from tarekeep.domain.deposit_rates import require_rate_in_force
@@ -25,7 +25,7 @@ from tarekeep.domain.parties import (
     set_active,
     set_contact,
 )
-from tarekeep.domain.party_admin import preview_merge
+from tarekeep.domain.party_admin import clearance, preview_merge
 from tarekeep.domain.party_limits import limit_history
 from tarekeep.errors import InputError
 from tarekeep.money import format_cents
@@ -168,23 +168,16 @@ def list_command(
         )
         for party in found
     ]
-    lines = list(table(("CODE", "NAME", "ROLE", "ACTIVE", "PHONE", "EMAIL", "ADDRESS"), rows))
-    payload: dict[str, object] = {
-        "parties": [party.payload() for party in found],
-        "count": len(found),
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("code", "name", "role", "active", "phone", "email", "address"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(
-        Report(payload=payload, lines=tuple(lines)),
-        as_json=context.as_json,
-        out=sys.stdout,
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("CODE", "NAME", "ROLE", "ACTIVE", "PHONE", "EMAIL", "ADDRESS"),
+        csv_headers=("code", "name", "role", "active", "phone", "email", "address"),
+        payload={
+            "parties": [party.payload() for party in found],
+            "count": len(found),
+        },
     )
 
 
@@ -223,6 +216,7 @@ def show(context: AppContext, reference: str) -> None:
         lines.append(f"headroom   {format_cents(cap - value)}")
     cash = settlements.position(connection, party_id=party.id)
     lines.append(f"cash held  {format_cents(cash.held_cents)}")
+    lines.append(f"forfeited  {format_cents(cash.forfeited_cents)}")
     lines.append(f"difference {format_cents(cash.difference_cents)}")
     refundable = max(0, cash.held_cents - value)
     lines.append(f"refundable {format_cents(refundable)}")
@@ -235,8 +229,12 @@ def show(context: AppContext, reference: str) -> None:
     for price in prices:
         agreed = "agreed" if price["agreed"] else "list price"
         lines.append(f"price      {price['type_code']:<8} {price['deposit']:<8} ({agreed})")
+    steps = clearance(connection, party, cash.held_cents).splitlines()
+    if steps:
+        lines.extend(["", "To close after confirming the stock and payments:", *steps])
     payload = {
         "party": party.payload(),
+        "clearance": steps,
         "holding": {
             "quantity": sum(lot.quantity_outstanding for lot in lots),
             "lots": len(lots),
@@ -286,8 +284,7 @@ def _prices(
 @click.pass_obj
 def rename(context: AppContext, reference: str, name: str) -> None:
     """Change the name behind a code."""
-    signer = context.signed_in()
-    with context.database.transaction() as connection:
+    with context.signed_transaction() as (connection, signer):
         party = rename_party(
             connection, context.clock, actor=signer, reference=reference, name=name
         )
@@ -320,6 +317,7 @@ def merge(context: AppContext, source: str, target: str, confirm: bool, dry_run:
             if preview.blocked
             else f"{preview.source} would move into {preview.target}"
         )
+        lines.extend(preview.clearance)
         emit(
             Report(payload={"preview": preview.payload()}, lines=tuple(lines)),
             as_json=context.as_json,
@@ -367,8 +365,7 @@ def deactivate(context: AppContext, reference: str) -> None:
 
 
 def _switch(context: AppContext, reference: str, *, active: bool) -> None:
-    signer = context.signed_in()
-    with context.database.transaction() as connection:
+    with context.signed_transaction() as (connection, signer):
         party = set_active(
             connection, context.clock, actor=signer, reference=reference, active=active
         )

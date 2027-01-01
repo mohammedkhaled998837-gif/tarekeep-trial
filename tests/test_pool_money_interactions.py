@@ -19,6 +19,7 @@ from tarekeep.domain import (
     movements,
 )
 from tarekeep.domain import quarantine as quarantine_report
+from tarekeep.domain.audit_invariants import movements_name_the_right_sides
 from tarekeep.domain.container_types import create_type, require_type, retire_type
 from tarekeep.domain.holding_queries import exposure_cents, open_holdings
 from tarekeep.domain.movement_writeoffs import quarantine, release, scrap
@@ -195,7 +196,8 @@ def test_pooled_stock_can_be_damaged_and_comes_back_through_inspection(
         )
 
     assert exposure_cents(depot.connection) == 3500
-    waiting = quarantine_report.pooled_waiting(depot.connection, as_of=date(2026, 3, 20))
+    assert quarantine_report.pooled_waiting(depot.connection, as_of=date(2026, 3, 20)) == []
+    waiting = quarantine_report.pooled_waiting(depot.connection, as_of=date(2026, 11, 9))
     assert [(item.type_code, item.quantity) for item in waiting] == [("CRATE", 3)]
 
     with depot.transaction() as connection:
@@ -216,7 +218,9 @@ def test_pooled_stock_can_be_damaged_and_comes_back_through_inspection(
             quantity=1,
         )
 
-    assert quarantine_report.pooled_waiting(depot.connection, as_of=date(2026, 3, 20)) == []
+    assert quarantine_report.pooled_waiting(depot.connection, as_of=date(2026, 11, 10)) == []
+    assert quarantine_report.pooled_waiting(depot.connection, as_of=date(2026, 11, 9)) == waiting
+    assert movements_name_the_right_sides(depot.connection).passed
     site = depot.connection.execute(
         "SELECT quantity FROM pool_balances WHERE party_id IS NULL"
     ).fetchone()

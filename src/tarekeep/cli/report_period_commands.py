@@ -14,6 +14,7 @@ from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.dates import day_or_today
 from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.clock import parse_iso_date
 from tarekeep.domain import promise_outcomes, settlements, summary
 from tarekeep.domain.parties import require_party
@@ -46,6 +47,7 @@ def summary_report(
         f"losses      {found.loss_quantity} container(s), {format_cents(found.loss_cents)}",
         f"late        {found.late_changes} movement(s) after a close",
         f"paid back   {format_cents(found.payout_cents)} in {found.payout_runs} run(s)",
+        f"forfeited   {format_cents(found.forfeited_cents)} at the period end",
         f"refundable  {format_cents(found.refundable_cents)} at the period end",
         f"over cap    {found.overrides} issue(s) let past a cap",
         f"corrected   {found.reversals} movement(s) reversed",
@@ -66,6 +68,19 @@ def summary_report(
     emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
 
 
+def _period(context: AppContext, from_text: str, to_text: str) -> tuple[date, date]:
+    period_start = day_or_today(context, from_text, field="from")
+    period_end = day_or_today(context, to_text, field="to")
+    if period_end < period_start:
+        raise InputError(
+            "the period ends before it starts",
+            code="input.bad_period",
+            period_start=period_start.isoformat(),
+            period_end=period_end.isoformat(),
+        )
+    return period_start, period_end
+
+
 @reports.command("corrections")
 @click.option("--from", "from_text", required=True, help="First day of the period.")
 @click.option("--to", "to_text", required=True, help="Last day of the period.")
@@ -76,7 +91,7 @@ def summary_report(
     default=None,
     help="Only the corrections of at least this amount, either way.",
 )
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def corrections_report(
     context: AppContext,
@@ -87,15 +102,7 @@ def corrections_report(
     out_path: str | None,
 ) -> None:
     """Every deposit correction in a period, with the receipt it cancels."""
-    period_start = day_or_today(context, from_text, field="from")
-    period_end = day_or_today(context, to_text, field="to")
-    if period_end < period_start:
-        raise InputError(
-            "the period ends before it starts",
-            code="input.bad_period",
-            period_start=period_start.isoformat(),
-            period_end=period_end.isoformat(),
-        )
+    period_start, period_end = _period(context, from_text, to_text)
     connection = context.database.connection
     party = None if party_reference is None else require_party(connection, party_reference)
     found = settlements.corrections_in(
@@ -152,7 +159,7 @@ def corrections_report(
 @reports.command("settlements")
 @click.option("--from", "from_text", required=True, help="First day of the period.")
 @click.option("--to", "to_text", required=True, help="Last day of the period.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.option(
     "--corrections",
     "corrections_only",
@@ -168,15 +175,7 @@ def settlements_report(
     corrections_only: bool,
 ) -> None:
     """Deposit money collected and handed back in a period, per party."""
-    period_start = day_or_today(context, from_text, field="from")
-    period_end = day_or_today(context, to_text, field="to")
-    if period_end < period_start:
-        raise InputError(
-            "the period ends before it starts",
-            code="input.bad_period",
-            period_start=period_start.isoformat(),
-            period_end=period_end.isoformat(),
-        )
+    period_start, period_end = _period(context, from_text, to_text)
     found = settlements.period_totals(
         context.database.connection, period_start=period_start, period_end=period_end
     )
@@ -198,13 +197,7 @@ def settlements_report(
         )
         for code, party_id, taken, given in found
     ]
-    lines = list(table(("PARTY", "COLLECTED", "REFUNDED", "NET", "CORRECTIONS"), rows))
-    if not rows:
-        lines.append(
-            "no party had a correction in that period"
-            if corrections_only
-            else "no deposit money moved in that period"
-        )
+    lines = []
     lines.append("")
     lines.append(
         f"collected {format_cents(collected)}, refunded {format_cents(refunded)}, "
@@ -212,37 +205,40 @@ def settlements_report(
     )
     if corrections:
         lines.append(
-            f"of which {format_cents(corrections)} was corrections of wrong entries, "
-            "not cash handed back"
+            f"corrections of wrong entries excluded from cash totals: {format_cents(corrections)}"
         )
-    payload: dict[str, object] = {
-        "period_start": period_start.isoformat(),
-        "period_end": period_end.isoformat(),
-        "parties": [
-            {
-                "party_code": code,
-                "party_id": party_id,
-                "collected_cents": taken,
-                "refunded_cents": given,
-                "net_cents": taken - given,
-                "corrections_cents": corrected.get(party_id, 0),
-            }
-            for code, party_id, taken, given in found
-        ],
-        "collected_cents": collected,
-        "refunded_cents": refunded,
-        "net_cents": collected - refunded,
-        "corrections_cents": corrections,
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("party", "collected", "refunded", "net", "corrections"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PARTY", "COLLECTED", "REFUNDED", "NET", "CORRECTIONS"),
+        csv_headers=("party", "collected", "refunded", "net", "corrections"),
+        empty=(
+            "no party had a correction in that period"
+            if corrections_only
+            else "no deposit money moved in that period"
+        ),
+        footer=lines,
+        payload={
+            "period_start": period_start.isoformat(),
+            "period_end": period_end.isoformat(),
+            "parties": [
+                {
+                    "party_code": code,
+                    "party_id": party_id,
+                    "collected_cents": taken,
+                    "refunded_cents": given,
+                    "net_cents": taken - given,
+                    "corrections_cents": corrected.get(party_id, 0),
+                }
+                for code, party_id, taken, given in found
+            ],
+            "collected_cents": collected,
+            "refunded_cents": refunded,
+            "net_cents": collected - refunded,
+            "corrections_cents": corrections,
+        },
+    )
 
 
 def _promises_by_day(
@@ -270,52 +266,38 @@ def _promises_by_day(
         )
         for item in days
     ]
-    lines = list(table(("DAY", "PROMISED", "KEPT", "BROKEN", "DROPPED", "OPEN", "KEPT %"), rows))
-    if not rows:
-        lines.append("no promises were made for those pickup days")
-    else:
-        lines.append("")
-        lines.append(
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("DAY", "PROMISED", "KEPT", "BROKEN", "DROPPED", "OPEN", "KEPT %"),
+        csv_headers=("day", "promised", "kept", "broken", "dropped", "open", "kept_share"),
+        empty="no promises were made for those pickup days",
+        closing=(
             f"{overall.promised} promised over {len(days)} pickup day(s), {overall.kept} kept, "
-            f"{overall.broken} broken ({overall.kept_share:.1f}% kept of those settled)"
-        )
-    payload: dict[str, object] = {
-        "period_start": period_start.isoformat(),
-        "period_end": period_end.isoformat(),
-        "by_day": [item.payload() for item in days],
-        "total": overall.payload(),
-        "parties": [item.payload() for item in found],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("day", "promised", "kept", "broken", "dropped", "open", "kept_share"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+            f"{overall.broken} broken ({overall.kept_share:.1f}% kept of those settled)",
+        ),
+        payload={
+            "period_start": period_start.isoformat(),
+            "period_end": period_end.isoformat(),
+            "by_day": [item.payload() for item in days],
+            "total": overall.payload(),
+            "parties": [item.payload() for item in found],
+        },
+    )
 
 
 @reports.command("promises")
 @click.option("--from", "from_text", required=True, help="First pickup day of the period.")
 @click.option("--to", "to_text", required=True, help="Last pickup day of the period.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.option("--by-day", "by_day", is_flag=True, help="Read the promises by pickup day.")
 @click.pass_obj
 def promises_report(
     context: AppContext, from_text: str, to_text: str, out_path: str | None, by_day: bool
 ) -> None:
     """Promises made for a period, and how many were kept."""
-    period_start = day_or_today(context, from_text, field="from")
-    period_end = day_or_today(context, to_text, field="to")
-    if period_end < period_start:
-        raise InputError(
-            "the period ends before it starts",
-            code="input.bad_period",
-            period_start=period_start.isoformat(),
-            period_end=period_end.isoformat(),
-        )
+    period_start, period_end = _period(context, from_text, to_text)
     found = promise_outcomes.outcomes(
         context.database.connection, period_start=period_start, period_end=period_end
     )
@@ -342,40 +324,30 @@ def promises_report(
         )
         for item in found
     ]
-    lines = list(table(("PARTY", "PROMISED", "KEPT", "BROKEN", "DROPPED", "OPEN", "KEPT %"), rows))
-    if not rows:
-        lines.append("no promises were made for those pickup days")
-    else:
-        lines.append("")
-        lines.append(
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PARTY", "PROMISED", "KEPT", "BROKEN", "DROPPED", "OPEN", "KEPT %"),
+        csv_headers=(
+            "party",
+            "promised",
+            "kept",
+            "broken",
+            "dropped",
+            "open",
+            "kept_share",
+        ),
+        empty="no promises were made for those pickup days",
+        closing=(
             f"{overall.promised} promised, {overall.kept} kept, {overall.broken} broken, "
             f"{overall.dropped} dropped, {overall.still_open} open "
-            f"({overall.kept_share:.1f}% kept of those settled)"
-        )
-    payload: dict[str, object] = {
-        "period_start": period_start.isoformat(),
-        "period_end": period_end.isoformat(),
-        "parties": [item.payload() for item in found],
-        "total": overall.payload(),
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=(
-                "party",
-                "promised",
-                "kept",
-                "broken",
-                "dropped",
-                "open",
-                "kept_share",
-            ),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(
-        Report(payload=payload, lines=tuple(lines)),
-        as_json=context.as_json,
-        out=sys.stdout,
+            f"({overall.kept_share:.1f}% kept of those settled)",
+        ),
+        payload={
+            "period_start": period_start.isoformat(),
+            "period_end": period_end.isoformat(),
+            "parties": [item.payload() for item in found],
+            "total": overall.payload(),
+        },
     )

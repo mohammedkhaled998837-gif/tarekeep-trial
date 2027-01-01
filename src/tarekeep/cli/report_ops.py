@@ -89,7 +89,7 @@ def quarantine_report(
     if out_path is not None:
         target = write_csv(
             out_path,
-            headers=("serial", "type", "since", "days_waiting", "value_cents"),
+            headers=("serial", "type", "since", "days_waiting", "value"),
             rows=rows,
         )
         payload["written"] = str(target)
@@ -206,6 +206,11 @@ def aged_loss_run(context: AppContext, as_of_text: str | None, apply_run: bool) 
         f"holdings     {outcome.holdings}",
         f"quantity     {outcome.quantity}",
         f"{verb:<12} {format_cents(outcome.value_cents)}",
+        *(
+            f"To undo {mid} use movements reverse {mid} --on {context.clock.now().date()} "
+            '--reason "write-off corrected"'
+            for mid in outcome.movements
+        ),
     )
     emit(
         Report(payload={"run": outcome.payload()}, lines=lines),

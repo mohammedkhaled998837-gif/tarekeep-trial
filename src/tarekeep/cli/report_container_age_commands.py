@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.dates import day_or_today
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.container_age import container_age
 
 
@@ -23,7 +20,7 @@ from tarekeep.domain.container_age import container_age
     help="Only the serials that have been in the pool at least this many days.",
 )
 @click.option("--as-of", "as_of_text", default=None, help="The day to age against; today.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def container_age_report(
     context: AppContext, over_days: int | None, as_of_text: str | None, out_path: str | None
@@ -41,26 +38,22 @@ def container_age_report(
         )
         for item in found
     ]
-    lines = list(table(("SERIAL", "TYPE", "STATE", "ACQUIRED", "DAYS"), rows))
-    if not rows:
-        lines.append("no serial is in service")
-    else:
-        lines.append("")
-        lines.append(
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("SERIAL", "TYPE", "STATE", "ACQUIRED", "DAYS"),
+        csv_headers=("serial", "type", "state", "acquired", "days"),
+        empty="no serial is in service",
+        closing=(
             f"{len(found)} serial(s) in service, oldest {found[0].serial} at "
-            f"{found[0].age_days(on)} day(s)"
+            f"{found[0].age_days(on)} day(s)",
         )
-    payload: dict[str, object] = {
-        "as_of": on.isoformat(),
-        "count": len(found),
-        "serials": [item.payload(on) for item in found],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("serial", "type", "state", "acquired", "days"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+        if found
+        else (),
+        payload={
+            "as_of": on.isoformat(),
+            "count": len(found),
+            "serials": [item.payload(on) for item in found],
+        },
+    )

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
-from tarekeep.domain.settlement_queries import live_collected
+from tarekeep.domain.settlement_queries import live_collected, live_refunded, live_settlement
 
 
 @dataclass(frozen=True)
@@ -47,14 +47,16 @@ def settlement_clerks(
     """Every actor who recorded money in the period, the most receipts first."""
     rows = connection.execute(
         f"""
-        SELECT a.name, COUNT(*),
-               COALESCE(SUM(CASE WHEN {live_collected("s")} THEN s.amount_cents ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN s.kind = 'refunded' THEN s.amount_cents ELSE 0 END), 0)
+        SELECT a.name, COUNT(CASE WHEN {live_settlement("s", ":until")} THEN 1 END),
+               COALESCE(SUM(CASE WHEN {live_collected("s", ":until")}
+                   THEN s.amount_cents ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN {live_refunded("s", ":until")}
+                   THEN s.amount_cents ELSE 0 END), 0)
         FROM settlements AS s
         JOIN actors AS a ON a.id = s.recorded_by
         WHERE s.occurred_on >= :since AND s.occurred_on <= :until
         GROUP BY a.id
-        ORDER BY COUNT(*) DESC, a.name
+        ORDER BY 2 DESC, a.name
         """,
         {"since": to_iso_date(since), "until": to_iso_date(until)},
     ).fetchall()

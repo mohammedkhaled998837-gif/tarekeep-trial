@@ -13,6 +13,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
+from tarekeep.domain.settlement_queries import CASH_BALANCES
 from tarekeep.spec.enums import ContainerState, MovementKind, PartyRole, Tracking
 
 HELD_STATES = (
@@ -168,21 +169,18 @@ def pooled_balances_match_lots(connection: sqlite3.Connection) -> Check:
 def settlements_do_not_overdraw(connection: sqlite3.Connection) -> Check:
     """No party has been handed back more deposit cash than it paid in."""
     rows = connection.execute(
-        """
-        SELECT p.code AS party_code,
-               COALESCE(SUM(CASE WHEN s.kind = 'collected' THEN s.amount_cents ELSE 0 END), 0)
-             - COALESCE(SUM(CASE WHEN s.kind = 'refunded' THEN s.amount_cents ELSE 0 END), 0)
-                   AS held
+        f"""
+        SELECT p.code AS party_code, s.held, s.refunded
         FROM parties AS p
-        JOIN settlements AS s ON s.party_id = p.id
-        GROUP BY p.id, p.code
+        JOIN ({CASH_BALANCES}) AS s ON s.party_id = p.id
         ORDER BY p.code
-        """
+        """,
+        {"on": None},
     ).fetchall()
     failures = [
         f"{row['party_code']}: {row['held']} cent(s) held, so a refund went past what was paid in"
         for row in rows
-        if int(row["held"]) < 0
+        if int(row["held"]) < 0 and int(row["refunded"]) > 0
     ]
     return Check(
         name="settlements_do_not_overdraw",
@@ -277,6 +275,9 @@ def pool_balances_match_movements(connection: sqlite3.Connection) -> Check:
                 UNION ALL
                 SELECT type_id, NULL AS party_id, -quantity
                 FROM movements WHERE kind = 'issue'
+                  AND NOT EXISTS (SELECT 1 FROM movements AS lost
+                                  WHERE lost.id = movements.reverses_movement_id
+                                  AND lost.kind = 'loss')
                 UNION ALL
                 SELECT type_id, to_party_id AS party_id, quantity
                 FROM movements WHERE kind = 'issue'
@@ -456,21 +457,26 @@ def containers_hold_the_right_role(connection: sqlite3.Connection) -> Check:
 
 
 def holdings_belong_to_customers(connection: sqlite3.Connection) -> Check:
-    """Every deposit lot is held against a customer.
+    """Every deposit lot is a customer's, or a carrier's while the stock is on the road.
 
-    A carrier moves stock and a depot stores it; neither carries a deposit, and the tool
-    refuses to issue to either. A holding against one of them is a deposit charged to a
-    party that never took the stock, and the statement it feeds will be argued about.
+    A transfer carries the deposit with the stock, so a carrier answers for what it picked
+    up. The tool refuses to issue to a carrier or a depot: any other lot against one of them
+    is a deposit charged to a party that never took the stock.
     """
     rows = connection.execute(
         """
         SELECT h.id AS holding_id, p.code AS party_code, p.role AS party_role
         FROM deposit_holdings AS h
         JOIN parties AS p ON p.id = h.party_id
-        WHERE p.role != :customer
+        JOIN movements AS m ON m.id = h.issue_movement_id
+        WHERE p.role != :customer AND NOT (p.role = :carrier AND m.kind = :transfer)
         ORDER BY h.id
         """,
-        {"customer": PartyRole.CUSTOMER.value},
+        {
+            "customer": PartyRole.CUSTOMER.value,
+            "carrier": PartyRole.CARRIER.value,
+            "transfer": MovementKind.TRANSFER.value,
+        },
     ).fetchall()
     failures = tuple(
         f"{row['holding_id']}: held by {row['party_code']} ({row['party_role']})" for row in rows
@@ -964,8 +970,8 @@ def movements_name_the_right_sides(connection: sqlite3.Connection) -> Check:
             MovementKind.RETURN: (True, False),
             MovementKind.LOSS: (True, False),
             MovementKind.DAMAGE: (True, False),
-            MovementKind.RELEASE: (True, False),
-            MovementKind.SCRAP: (True, False),
+            MovementKind.RELEASE: (False, False),
+            MovementKind.SCRAP: (False, False),
             MovementKind.TRANSFER: (True, True),
         }.get(kind)
         if expected is None or (has_from, has_to) == expected:

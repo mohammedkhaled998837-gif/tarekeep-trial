@@ -57,11 +57,5 @@ def pool_coverage(connection: sqlite3.Connection, *, on: date) -> Coverage:
     owed = sum(
         value for (_party, _type), (_qty, value) in liability_as_of(connection, on=on).items()
     )
-    seen: set[str] = set()
-    held = 0
-    for party_id, _type_id in liability_as_of(connection, on=on):
-        if party_id in seen:
-            continue
-        seen.add(party_id)
-        held += cash_held_as_of(connection, on=on, party_id=party_id)
+    held = cash_held_as_of(connection, on=on)
     return Coverage(pool_value_cents=pool, deposit_owed_cents=owed, cash_held_cents=held)

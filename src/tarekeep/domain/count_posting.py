@@ -14,18 +14,19 @@ import sqlite3
 from datetime import date
 
 from tarekeep.clock import Clock, to_timestamp
-from tarekeep.domain import audit, movement_records, pool_balances
+from tarekeep.domain import audit, movement_records, party_rates, pool_balances
 from tarekeep.domain.counts import (
     POSTED,
     CountLine,
     CountSession,
+    find,
     require_closed,
 )
-from tarekeep.domain.deposit_rates import require_rate_in_force
 from tarekeep.domain.holdings import consume, open_holding, require_within_limit
+from tarekeep.domain.party_lookup import require_active_party
 from tarekeep.domain.permissions import require_capability
 from tarekeep.errors import RuleViolation
-from tarekeep.spec.enums import Capability, MovementKind
+from tarekeep.spec.enums import Capability, MovementKind, PartyRole
 from tarekeep.spec.models import Actor
 
 
@@ -35,6 +36,10 @@ def post(
     """Turn each variance into a movement, signed by someone other than the counter."""
     require_capability(actor, Capability.POST_COUNT)
     session = require_closed(connection, session_id)
+    if session.location_party_id:
+        party = require_active_party(connection, session.location_party_id)
+        if party.role is not PartyRole.CUSTOMER:
+            raise RuleViolation("a customer count needs a customer", code="count.not_customer")
     differing = [
         line
         for line in session.lines
@@ -48,6 +53,18 @@ def post(
         )
     movements: list[str] = []
     for line in differing:
+        actual = pool_balances.balance_at(
+            connection,
+            type_id=line.type_id,
+            party_id=session.location_party_id,
+        )
+        if actual != line.expected_quantity:
+            raise RuleViolation(
+                f"stock changed since {session.id} opened ({line.expected_quantity} to {actual}). "
+                f'Use counts cancel {session.id} --reason "stock changed" and take a fresh count.',
+                code="count.stock_changed",
+                session=session.id,
+            )
         movements.append(
             _post_line(connection, clock, actor=actor, session=session, line=line, on=on)
         )
@@ -145,11 +162,11 @@ def _post_surplus(
 ) -> str:
     """More containers at a party than the ledger says: an issue, and a lot for it."""
     quantity = abs(variance)
-    rate = require_rate_in_force(connection, line.type_id, on)
+    rate = party_rates.charge_cents(connection, party_id=party_id, type_id=line.type_id, on=on)
     require_within_limit(
         connection,
         party_id=party_id,
-        additional_cents=quantity * rate.deposit_cents,
+        additional_cents=quantity * rate,
         on=on,
     )
     movement = movement_records.insert(
@@ -172,7 +189,7 @@ def _post_surplus(
         party_id=party_id,
         type_id=line.type_id,
         issue_movement_id=movement.id,
-        rate_cents=rate.deposit_cents,
+        rate_cents=rate,
         quantity=quantity,
         issued_on=on,
     )
@@ -216,3 +233,35 @@ def _post_line(
         variance=variance,
         party_id=party_id,
     )
+
+
+def cancel(
+    connection: sqlite3.Connection,
+    clock: Clock,
+    *,
+    actor: Actor,
+    session_id: str,
+    reason: str,
+) -> CountSession:
+    """Keep a superseded count for review without posting its frozen variance."""
+    require_capability(actor, Capability.POST_COUNT)
+    session = require_closed(connection, session_id)
+    if actor.id == session.opened_by:
+        raise RuleViolation(
+            "another actor must cancel the closed count",
+            code="count.segregation_of_duties",
+        )
+    if not reason.strip():
+        raise RuleViolation("give a reason for cancelling the count", code="count.missing_reason")
+    connection.execute("UPDATE count_sessions SET status = 'cancelled' WHERE id = ?", (session.id,))
+    audit.record(
+        connection,
+        clock,
+        actor=actor,
+        action="count.cancel",
+        entity_type="count_session",
+        entity_id=session.id,
+        before={"status": session.status},
+        after={"status": "cancelled", "reason": reason.strip()},
+    )
+    return find(connection, session.id)

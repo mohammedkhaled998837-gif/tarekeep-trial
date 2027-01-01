@@ -56,8 +56,8 @@ def payment_lags(
         SELECT s.id, p.code, p.name, s.generated_at, s.closing_value_cents,
                (
                    SELECT MIN(t.occurred_on) FROM settlements AS t
-                   WHERE t.party_id = s.party_id AND {live_collected("t")}
-                     AND t.occurred_on >= date(s.generated_at)
+                   WHERE t.party_id = s.party_id AND {live_collected("t", ":until")}
+                     AND t.occurred_on BETWEEN date(s.generated_at) AND :until
                ) AS paid_on
         FROM statements AS s
         JOIN parties AS p ON p.id = s.party_id

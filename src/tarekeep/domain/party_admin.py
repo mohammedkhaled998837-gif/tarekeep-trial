@@ -15,11 +15,13 @@ from datetime import date
 from tarekeep.clock import Clock
 from tarekeep.domain import audit
 from tarekeep.domain.actors import clean_name
+from tarekeep.domain.open_statements import pending_ids
 from tarekeep.domain.party_limits import record_limit
 from tarekeep.domain.party_lookup import require_party
 from tarekeep.domain.permissions import require_capability
+from tarekeep.domain.settlement_queries import cash_held
 from tarekeep.errors import InputError, RuleViolation
-from tarekeep.money import require_amount_range
+from tarekeep.money import format_cents, require_amount_range
 from tarekeep.spec.enums import Capability
 from tarekeep.spec.models import Actor, Party
 
@@ -137,6 +139,7 @@ class MergePreview:
     target: str
     moves: tuple[tuple[str, int], ...]
     blocked: str | None
+    clearance: tuple[str, ...] = ()
 
     def payload(self) -> dict[str, object]:
         """The preview as the JSON surface shows it."""
@@ -146,7 +149,43 @@ class MergePreview:
             "moves": [{"what": what, "rows": rows} for what, rows in self.moves],
             "total": sum(rows for _, rows in self.moves),
             "blocked": self.blocked,
+            "clearance": list(self.clearance),
         }
+
+
+def clearance(connection: sqlite3.Connection, party: Party, cash: int) -> str:
+    """List the actions in order. Returning every unit releases the remaining credit."""
+    commands = []
+    for code, quantity in connection.execute(
+        """SELECT t.code, b.quantity FROM pool_balances b JOIN container_types t ON t.id=b.type_id
+           WHERE b.party_id=? AND b.quantity>0 ORDER BY t.code""",
+        (party.id,),
+    ):
+        commands.append(
+            f"movements return --party {party.code} --type {code} --quantity {quantity}"
+        )
+    for code, serial in connection.execute(
+        """SELECT t.code, c.serial FROM containers c JOIN container_types t ON t.id=c.type_id
+           WHERE c.holder_party_id=? AND c.state IN ('issued','in_transit') ORDER BY c.serial""",
+        (party.id,),
+    ):
+        commands.append(f"movements return --party {party.code} --type {code} --serial {serial}")
+    if cash:
+        direction = "refunded" if cash > 0 else "collected"
+        commands.append(
+            f"parties settle {party.code} --{direction} --amount {format_cents(abs(cash))}"
+        )
+    # A collection today also answers the outstanding statements.
+    if cash >= 0:
+        for statement in pending_ids(connection, party.id):
+            commands.append(f'statements close {statement} --reason "Account cleared"')
+    for row in connection.execute(
+        "SELECT id FROM reservations WHERE party_id=? AND status='open'", (party.id,)
+    ):
+        commands.append(f"reservations cancel {row[0]}")
+    if commands and not party.active:
+        commands.insert(0, f"parties activate {party.code}")
+    return "\n".join(commands)
 
 
 def preview_merge(
@@ -170,6 +209,7 @@ def preview_merge(
         if rows:
             moves.append((f"{table}.{column}", rows))
     blocked: str | None = None
+    steps = ""
     if source.id == target.id:
         blocked = "a party cannot be merged into itself"
     elif not target.active:
@@ -182,9 +222,18 @@ def preview_merge(
                 (source.id,),
             ).fetchone()[0]
         )
+        steps = clearance(connection, source, cash_held(connection, party_id=source.id))
         if outstanding:
             blocked = f"party {source.code} still has {outstanding} container(s) out"
-    return MergePreview(source=source.code, target=target.code, moves=tuple(moves), blocked=blocked)
+        elif steps:
+            blocked = f"party {source.code} still has an open account"
+    return MergePreview(
+        source=source.code,
+        target=target.code,
+        moves=tuple(moves),
+        blocked=blocked,
+        clearance=tuple(steps.splitlines()),
+    )
 
 
 def merge_parties(
@@ -235,16 +284,7 @@ def merge_parties(
             (source.id,),
         ).fetchone()[0]
     )
-    cash = int(
-        connection.execute(
-            """
-            SELECT COALESCE(SUM(CASE WHEN kind = 'collected' THEN amount_cents
-                                     ELSE -amount_cents END), 0)
-            FROM settlements WHERE party_id = ?
-            """,
-            (source.id,),
-        ).fetchone()[0]
-    )
+    cash = cash_held(connection, party_id=source.id)
     promised = int(
         connection.execute(
             "SELECT COALESCE(SUM(quantity), 0) FROM reservations "
@@ -252,10 +292,11 @@ def merge_parties(
             (source.id,),
         ).fetchone()[0]
     )
-    if outstanding or pooled or cash or promised:
+    steps = clearance(connection, source, cash)
+    if outstanding or pooled or cash or promised or steps:
         raise RuleViolation(
             f"party {source.code} still has {outstanding} container(s) out, {pooled} pooled, "
-            f"{promised} promised and {cash} cents of cash",
+            f"{promised} promised and {cash} cents of cash. Clear in order:\n{steps}",
             code="party.merge_has_balance",
             party=source.code,
             containers=outstanding,
@@ -355,7 +396,7 @@ def set_active(
         held = connection.execute(
             """
             SELECT count(*) FROM containers
-            WHERE holder_party_id = ? AND state NOT IN ('scrapped')
+            WHERE holder_party_id = ? AND state NOT IN ('scrapped', 'lost')
             """,
             (target.id,),
         ).fetchone()[0]
@@ -380,28 +421,20 @@ def set_active(
             """,
             (target.id,),
         ).fetchone()[0]
+        cash = cash_held(connection, party_id=target.id)
+        steps = clearance(connection, target, cash)
         if promised:
             raise RuleViolation(
                 f"party {target.code} has {int(promised)} promise(s) still standing, "
-                "so it cannot be switched off",
+                f"so it cannot be switched off. Clear in order:\n{steps}",
                 code="party.still_promised",
                 party=target.code,
                 promises=int(promised),
             )
-        cash = int(
-            connection.execute(
-                """
-                SELECT COALESCE(SUM(CASE WHEN kind = 'collected' THEN amount_cents
-                                         ELSE -amount_cents END), 0)
-                FROM settlements WHERE party_id = ?
-                """,
-                (target.id,),
-            ).fetchone()[0]
-        )
         if cash:
             raise RuleViolation(
                 f"party {target.code} still holds {cash} cents of deposit, "
-                "so it cannot be switched off",
+                f"so it cannot be switched off. Clear in order:\n{steps}",
                 code="party.still_holding_cash",
                 party=target.code,
                 cash_cents=cash,
@@ -409,11 +442,17 @@ def set_active(
         if held or pooled or outstanding:
             raise RuleViolation(
                 f"party {target.code} still holds {int(held) + int(pooled)} container(s) "
-                f"and owes {int(outstanding)} back",
+                f"and owes {int(outstanding)} back. Clear in order:\n{steps}",
                 code="party.still_holding",
                 party=target.code,
                 containers=int(held) + int(pooled),
                 outstanding=int(outstanding),
+            )
+        if steps:
+            raise RuleViolation(
+                f"party {target.code} has an open statement. Clear in order:\n{steps}",
+                code="party.open_statement",
+                party=target.code,
             )
     connection.execute(
         "UPDATE parties SET active = ? WHERE id = ?", (1 if active else 0, target.id)

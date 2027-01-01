@@ -8,26 +8,22 @@ import click
 
 from tarekeep.cli.context import AppContext
 from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.dates import day_or_today, refuse_backwards
+from tarekeep.cli.dates import period_options, report_period
 from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
-from tarekeep.clock import parse_iso_date
 from tarekeep.domain.open_statements import open_statements
 from tarekeep.money import format_cents
 
 
 @reports.command("open-statements")
-@click.option("--since", "since_text", required=True, help="First day a statement was issued.")
-@click.option("--until", "until_text", default=None, help="Last day; today by default.")
+@period_options("First day a statement was issued.")
 @click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
 @click.pass_obj
 def open_statement_report(
     context: AppContext, since_text: str, until_text: str | None, out_path: str | None
 ) -> None:
     """Statements issued in the period with no collection behind them, the oldest first."""
-    since = parse_iso_date(since_text, field="since")
-    until = day_or_today(context, until_text, field="until")
-    refuse_backwards(since, until)
+    since, until = report_period(context, since_text, until_text)
     found = open_statements(context.database.connection, since=since, until=until)
     rows = [
         (
@@ -66,7 +62,7 @@ def open_statement_report(
     if out_path is not None:
         target = write_csv(
             out_path,
-            headers=("statement", "party", "name", "issued_on", "closing_cents", "days_open"),
+            headers=("statement", "party", "name", "issued_on", "closing", "days_open"),
             rows=[row[:6] for row in rows],
         )
         payload["written"] = str(target)

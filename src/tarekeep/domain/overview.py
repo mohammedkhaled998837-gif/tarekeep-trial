@@ -21,8 +21,7 @@ from tarekeep.domain import (
     settings,
     statement_disputes,
 )
-from tarekeep.domain.containers import state_counts
-from tarekeep.domain.holding_queries import exposure_cents
+from tarekeep.domain.holding_queries import state_counts_as_of
 from tarekeep.domain.period_review import post_close_changes
 from tarekeep.domain.reconciliation import reconcile
 from tarekeep.domain.refunds import refunds as refunds_due
@@ -74,7 +73,9 @@ class Overview:
         if self.open_disputes:
             items.append(f"{self.open_disputes} dispute(s) on a statement: statements disputes")
         if self.refundable_cents:
-            items.append(f"{self.refundable_cents} cents refundable: reports refunds --min 50.00")
+            items.append(
+                f"{self.refundable_cents} cents refundable: reports refunds --as-of {self.as_of}"
+            )
         if self.corrections:
             items.append(f"{self.corrections} movement(s) corrected today: reports reversals")
         if self.overrides:
@@ -86,7 +87,7 @@ class Overview:
         if self.aged_quantity:
             items.append(
                 f"{self.aged_quantity} container(s) past the {self.aged_loss_days}-day window: "
-                "reports aged-loss"
+                f"reports aged-loss --as-of {self.as_of}"
             )
         return tuple(items)
 
@@ -117,13 +118,13 @@ class Overview:
 def overview(connection: sqlite3.Connection, *, as_of: date) -> Overview:
     """Read the ledger once and say what it holds and what wants attention."""
     aged_rows = ageing.rows(connection, as_of=as_of)
-    book = reconcile(connection)
+    book = reconcile(connection, on=as_of)
     window = settings.aged_loss_days(connection)
-    past_window = [row for row in aged_rows if row.age_days > window]
+    past_window = [row for row in aged_rows if row.age_days >= window]
     return Overview(
         as_of=as_of,
-        exposure_cents=exposure_cents(connection),
-        containers=state_counts(connection),
+        exposure_cents=book.owed_cents,
+        containers=state_counts_as_of(connection, on=as_of),
         aged_value_cents=sum(row.value_cents for row in past_window),
         aged_quantity=sum(row.quantity for row in past_window),
         aged_loss_days=window,
@@ -138,7 +139,7 @@ def overview(connection: sqlite3.Connection, *, as_of: date) -> Overview:
         reconciliation_parties_out=book.parties_out,
         refundable_cents=refunds_due(connection, on=as_of).total_cents,
         refunds_paid_cents=sum(
-            run[4] for run in payout_runs.runs(connection, since=as_of) if run[1] == as_of
+            run[4] for run in payout_runs.runs(connection, since=as_of, until=as_of) if not run[5]
         ),
         overrides=len(movements.cap_overrides(connection, period_start=as_of, period_end=as_of)),
         corrections=len(movements.reversals(connection, period_start=as_of, period_end=as_of)),

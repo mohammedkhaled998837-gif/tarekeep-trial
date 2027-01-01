@@ -12,7 +12,7 @@ from datetime import date
 from typing import Any
 
 from tarekeep.clock import parse_iso_date, to_iso_date
-from tarekeep.domain.holding_types import Consumption, Holding
+from tarekeep.domain.holding_types import Holding
 from tarekeep.spec.enums import Tracking
 
 
@@ -57,7 +57,7 @@ def outstanding_as_of(connection: sqlite3.Connection, *, on: date) -> list[Holdi
                    WHERE hc.holding_id = h.id AND m.occurred_on <= :on
                ), 0) AS outstanding
         FROM deposit_holdings AS h
-        WHERE h.issued_on <= :on
+        WHERE h.acquired_on <= :on
         ORDER BY h.issued_on, h.id
         """,
         {"on": to_iso_date(on)},
@@ -74,7 +74,7 @@ def outstanding_as_of(connection: sqlite3.Connection, *, on: date) -> list[Holdi
             issued_on=date.fromisoformat(str(row["issued_on"])),
             acquired_on=date.fromisoformat(str(row["acquired_on"] or row["issued_on"])),
             closed_on=None
-            if row["closed_on"] is None
+            if row["closed_on"] is None or str(row["closed_on"]) > on.isoformat()
             else date.fromisoformat(str(row["closed_on"])),
         )
         for row in rows
@@ -116,11 +116,6 @@ def exposure_cents(
     )
     total = connection.execute(sql, parameters).fetchone()[0]
     return int(total)
-
-
-def consumption_value(consumptions: list[Consumption]) -> int:
-    """The deposit value of what a movement took, at each lot's own rate."""
-    return sum(consumption.value_cents() for consumption in consumptions)
 
 
 def _holding(row: sqlite3.Row) -> Holding:
@@ -196,7 +191,11 @@ def pool_on_site_as_of(connection: sqlite3.Connection, *, on: date) -> dict[str,
         SELECT m.type_id AS type_id,
                SUM(CASE
                    WHEN m.kind IN ('intake', 'return', 'release') THEN m.quantity
-                   WHEN m.kind IN ('issue', 'transfer', 'scrap') THEN -m.quantity
+                   WHEN m.kind = 'issue' AND EXISTS (
+                       SELECT 1 FROM movements AS lost
+                       WHERE lost.id = m.reverses_movement_id AND lost.kind = 'loss'
+                   ) THEN 0
+                   WHEN m.kind IN ('issue', 'scrap') THEN -m.quantity
                    WHEN m.kind = 'adjust' THEN m.adjust_delta
                    ELSE 0
                END) AS quantity
@@ -208,3 +207,38 @@ def pool_on_site_as_of(connection: sqlite3.Connection, *, on: date) -> dict[str,
         {"on": to_iso_date(on), "pooled": Tracking.POOLED.value},
     ).fetchall()
     return {str(row["type_id"]): int(row["quantity"]) for row in rows}
+
+
+# The last docket on the requested day determines both the state and the holder.
+SERIAL_STATES = """
+    SELECT c.id, c.serial, c.type_id, c.acquired_on, m.id AS movement_id,
+           m.to_party_id AS holder_party_id,
+           CASE
+              WHEN m.kind IN ('issue', 'transfer') AND p.role = 'carrier' THEN 'in_transit'
+              WHEN m.kind IN ('issue', 'transfer') THEN 'issued'
+              WHEN m.kind = 'damage' THEN 'quarantine'
+              WHEN m.kind = 'loss' THEN 'lost'
+              WHEN m.kind = 'scrap' THEN 'scrapped'
+              ELSE 'available'
+           END AS state
+    FROM containers AS c
+    LEFT JOIN movements AS m ON m.id = (
+        SELECT prior.id FROM movement_containers AS links
+        JOIN movements AS prior ON prior.id = links.movement_id
+        WHERE links.container_id = c.id AND prior.occurred_on <= :as_of
+        ORDER BY prior.occurred_on DESC, prior.recorded_at DESC, prior.id DESC LIMIT 1
+    )
+    LEFT JOIN parties AS p ON p.id = m.to_party_id
+    WHERE c.acquired_on <= :as_of OR m.id IS NOT NULL
+"""
+
+
+def state_counts_as_of(connection: sqlite3.Connection, *, on: date) -> dict[str, int]:
+    """Count serials in each state at the close of a day."""
+    return {
+        str(row[0]): int(row[1])
+        for row in connection.execute(
+            f"SELECT state, COUNT(*) FROM ({SERIAL_STATES}) GROUP BY state",
+            {"as_of": on.isoformat()},
+        )
+    }

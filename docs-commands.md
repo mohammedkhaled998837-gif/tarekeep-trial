@@ -34,6 +34,7 @@ the parser does not know is a promise the tool cannot keep.
 ## counts
 
 - `tarekeep counts` - Physical counts of pooled stock, and the variances they turn up.
+- `tarekeep counts cancel` - Cancel a closed count without posting it.
 - `tarekeep counts close` - Freeze the variances once every line has been counted.
 - `tarekeep counts import` - Fill a count session from a CSV of type and counted quantity.
 - `tarekeep counts list` - Sessions that are not posted yet.
@@ -102,6 +103,7 @@ the parser does not know is a promise the tool cannot keep.
 ## movements
 
 - `tarekeep movements` - What happened to the pool, one recorded change at a time.
+- `tarekeep movements correct-quantity` - Put the quantity of a pooled issue right, at its original deposit and age.
 - `tarekeep movements damage` - Take damaged containers out of service for inspection.
 - `tarekeep movements intake` - Take new pooled stock onto the operator's site.
 - `tarekeep movements issue` - Send containers out and open the deposit they carry.
@@ -109,7 +111,7 @@ the parser does not know is a promise the tool cannot keep.
 - `tarekeep movements loss` - Record containers as lost; the deposit is forfeited.
 - `tarekeep movements release` - Put inspected containers back into service.
 - `tarekeep movements return` - Take containers back and release the deposit they carried.
-- `tarekeep movements reverse` - Record the opposite of a wrongly entered issue or return.
+- `tarekeep movements reverse` - Record the opposite of a wrongly entered issue, return, transfer or loss.
 - `tarekeep movements scrap` - Destroy inspected containers and take them out of the pool.
 - `tarekeep movements show` - Show one movement with the containers, lots and signature behind it.
 - `tarekeep movements transfer` - Move custody between parties, carrying the deposit with it.
@@ -323,6 +325,7 @@ the parser does not know is a promise the tool cannot keep.
 ## statements
 
 - `tarekeep statements` - Period statements of what a party held and what it was worth.
+- `tarekeep statements close` - Close an open statement once stock and money have both cleared.
 - `tarekeep statements deliver` - Record that a statement reached the customer.
 - `tarekeep statements deliver-batch` - Record every current statement nobody has handed over as one print run.
 - `tarekeep statements deliveries` - Every statement handed to one party, newest first.

@@ -13,6 +13,7 @@ from tarekeep.domain.movement_writeoffs import quarantine, release, scrap, write
 
 @movement_group.command("loss")
 @with_movement_options
+@click.option("--allow-duplicate", is_flag=True, help="A separate loss on the same docket.")
 @click.option("--party", "party_reference", required=True, help="Party that lost the containers.")
 @click.pass_obj
 def loss_command(
@@ -25,6 +26,7 @@ def loss_command(
     on_text: str | None,
     reference: str | None,
     note: str | None,
+    allow_duplicate: bool,
 ) -> None:
     """Record containers as lost; the deposit is forfeited."""
     signer = context.signed_in()
@@ -40,6 +42,7 @@ def loss_command(
             quantity=quantity,
             reference=reference,
             note=note,
+            allow_duplicate=allow_duplicate,
         )
     show_movement(context, movement)
 

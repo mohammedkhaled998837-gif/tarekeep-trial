@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -172,6 +173,28 @@ def test_a_changed_file_refuses_the_release_even_when_status_would_say_clean(
     with pytest.raises(release_script.Refused, match="working tree has changes"):
         release_script.release("0.18.0", root=repo, run_command=runner)
     assert runner.tagged() == []
+
+
+def test_a_change_that_keeps_size_and_date_refuses_the_release(repo: Path) -> None:
+    """The contents are read, not only the cache that remembers their dates."""
+
+    def git(*command: str) -> None:
+        assert release_script.run(["git", *command], repo).returncode == 0
+
+    git("init", "-q", ".")
+    git("config", "user.email", "desk@example.com")
+    git("config", "user.name", "Desk")
+    git("config", "core.autocrlf", "false")
+    target = repo / "notes.txt"
+    target.write_bytes(b"one\n")
+    # Older than the index, so git has no reason of its own to read the file again.
+    os.utime(target, (1_700_000_000, 1_700_000_000))
+    git("add", ".")
+    git("commit", "-q", "-m", "first")
+    target.write_bytes(b"two\n")
+    os.utime(target, (1_700_000_000, 1_700_000_000))
+    with pytest.raises(release_script.Refused, match=r"working tree has changes: notes\.txt"):
+        release_script.release("0.18.0", root=repo)
 
 
 def test_a_staged_change_refuses_the_release(repo: Path) -> None:

@@ -66,7 +66,7 @@ def settlement_cadence(
         FROM settlements AS s
         JOIN parties AS p ON p.id = s.party_id
         WHERE s.occurred_on <= :on
-          AND {live_collected("s")}
+          AND {live_collected("s", ":on")}
         GROUP BY p.id
         HAVING COUNT(*) >= :minimum
         """,

@@ -14,12 +14,13 @@ from datetime import date
 
 from tarekeep.clock import Clock
 from tarekeep.domain import movement_records, pool_balances
+from tarekeep.domain.container_types import require_type
 from tarekeep.domain.containers import require_container, transition
 from tarekeep.domain.holdings import consume_from, open_holding
-from tarekeep.domain.parties import require_party
+from tarekeep.domain.parties import require_active_party, require_party
 from tarekeep.domain.transitions import next_state
 from tarekeep.errors import RuleViolation
-from tarekeep.spec.enums import ContainerState, MovementKind
+from tarekeep.spec.enums import ContainerState, MovementKind, Tracking
 from tarekeep.spec.models import Actor, Container, Movement, Party
 
 
@@ -168,7 +169,7 @@ def _reopen_the_lots(
             rate_cents=int(row["rate_cents"]),
             quantity=int(row["quantity"]),
             issued_on=date.fromisoformat(str(row["issued_on"])),
-            acquired_on=date.fromisoformat(str(row["acquired_on"])),
+            acquired_on=on,
         )
 
 
@@ -229,7 +230,7 @@ def _return_state(connection: sqlite3.Connection, original: Movement) -> _Return
     """Read the return back, refusing it unless it is still the last word."""
     if original.from_party_id is None:  # pragma: no cover - a return always has a sender
         raise RuleViolation("the movement has no sending party", code="movement.not_reversible")
-    party = require_party(connection, original.from_party_id)
+    party = require_active_party(connection, original.from_party_id)
     consumed = tuple(
         connection.execute(
             """
@@ -252,11 +253,16 @@ def _return_state(connection: sqlite3.Connection, original: Movement) -> _Return
         require_container(connection, container_id)
         for container_id in movement_records.container_ids_for(connection, original.id)
     )
+    expected = (
+        ContainerState.LOST if original.kind is MovementKind.LOSS else ContainerState.AVAILABLE
+    )
     for container in containers:
-        if container.state is not ContainerState.AVAILABLE:
+        if container.state is not expected or (
+            expected is ContainerState.LOST and container.holder_party_id != party.id
+        ):
             raise RuleViolation(
                 f"{container.serial} is {container.state.value}; "
-                "the return is no longer the last word",
+                f"the {original.kind.value} is no longer the last word",
                 code="movement.reversal_conflict",
                 movement=original.id,
                 serial=container.serial,
@@ -276,13 +282,18 @@ def _send_the_stock_back(
     on: date,
 ) -> None:
     """Hand the containers out again, or take the pooled balance off the site."""
+    recovered = original.kind is MovementKind.LOSS
     if not state.containers:
-        pool_balances.adjust(
-            connection,
-            type_id=original.type_id,
-            party_id=None,
-            delta=-original.quantity,
-        )
+        if recovered and require_type(connection, original.type_id).tracking is Tracking.SERIAL:
+            # Legacy aged runs closed the lots without moving the serials out of custody.
+            return
+        if not recovered:
+            pool_balances.adjust(
+                connection,
+                type_id=original.type_id,
+                party_id=None,
+                delta=-original.quantity,
+            )
         pool_balances.adjust(
             connection,
             type_id=original.type_id,
@@ -298,7 +309,9 @@ def _send_the_stock_back(
             container=container,
             kind=MovementKind.ISSUE,
             new_state=next_state(
-                container.state, MovementKind.ISSUE, destination_role=state.party.role
+                ContainerState.AVAILABLE if recovered else container.state,
+                MovementKind.ISSUE,
+                destination_role=state.party.role,
             ),
             holder_party_id=state.party.id,
             occurred_on=on,
@@ -374,13 +387,19 @@ def reverse_return(
 
 def refuse_second_reversal(connection: sqlite3.Connection, original: Movement) -> None:
     """A movement may be reversed once."""
+    if connection.execute(
+        "SELECT reverses_movement_id FROM movements WHERE id = ?", (original.id,)
+    ).fetchone()[0]:
+        raise RuleViolation(
+            "a correction cannot itself be reversed", code="movement.not_reversible"
+        )
     row = connection.execute(
-        "SELECT id FROM movements WHERE reference = ? LIMIT 1",
-        (f"reversal of {original.id}",),
+        "SELECT id FROM movements WHERE reverses_movement_id = ?",
+        (original.id,),
     ).fetchone()
     if row is not None:
         raise RuleViolation(
-            f"{original.id} has already been reversed",
+            f"{original.id} has already been reversed by {row['id']}",
             code="movement.already_reversed",
             movement=original.id,
             reversal=str(row["id"]),
@@ -404,7 +423,8 @@ def require_untouched_lot(connection: sqlite3.Connection, original: Movement) ->
         )
     if int(row["quantity_outstanding"]) != int(row["quantity_issued"]):
         raise RuleViolation(
-            "part of that issue has already come back; reverse it by recording what did",
+            "part of that issue has already come back. For a wrong quantity use "
+            f"movements correct-quantity {original.id} with --quantity and --reason.",
             code="movement.reversal_conflict",
             movement=original.id,
             issued=int(row["quantity_issued"]),

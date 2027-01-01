@@ -34,7 +34,8 @@ def bucket_for(kind: MovementKind, *, incoming: bool) -> str | None:
         return "issued"
     if not incoming and kind in REFUND_KINDS:
         return "refunded"
-    if not incoming and kind in FORFEIT_KINDS:
+    # A found unit carries a negative loss on the recovery day.
+    if kind in FORFEIT_KINDS:
         return "forfeited"
     return None
 
@@ -106,10 +107,14 @@ def period_lines(
             JOIN deposit_holdings AS h ON h.id = hc.holding_id
             GROUP BY hc.movement_id
         )
-        SELECT m.id, m.occurred_on, m.kind, m.type_id, m.quantity,
-               COALESCE(issued.value, consumed.value, 0) AS value_cents,
+        SELECT m.id, m.occurred_on,
+               CASE WHEN original.kind = 'loss' THEN 'loss' ELSE m.kind END AS kind,
+               m.type_id, m.quantity,
+               CASE WHEN original.kind = 'loss' THEN -issued.value
+                    ELSE COALESCE(issued.value, consumed.value, 0) END AS value_cents,
                m.from_party_id, m.to_party_id
         FROM movements AS m
+        LEFT JOIN movements AS original ON original.id = m.reverses_movement_id
         LEFT JOIN issued ON issued.movement_id = m.id
         LEFT JOIN consumed ON consumed.movement_id = m.id
         WHERE (m.from_party_id = :party_id OR m.to_party_id = :party_id)

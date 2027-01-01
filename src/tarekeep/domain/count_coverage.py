@@ -13,8 +13,6 @@ from datetime import date
 
 from tarekeep.clock import to_iso_date
 
-NEVER = "never"
-
 
 @dataclass(frozen=True)
 class CountCoverage:

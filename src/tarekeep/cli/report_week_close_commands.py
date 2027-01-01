@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import sys
-from datetime import timedelta
 
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.dates import day_or_today, refuse_backwards
+from tarekeep.cli.dates import trailing_period
 from tarekeep.cli.output import Report, emit
 from tarekeep.cli.report_commands import reports
-from tarekeep.clock import parse_iso_date
 from tarekeep.domain.week_close import week_close
 from tarekeep.errors import InputError
 from tarekeep.money import format_cents
@@ -35,13 +33,7 @@ def week_close_report(
     """What moved, what was paid, and what the week left waiting."""
     if late_days < 0:
         raise InputError("late-days cannot be negative", code="input.negative_days")
-    until = day_or_today(context, until_text, field="until")
-    since = (
-        until - timedelta(days=7)
-        if since_text is None
-        else parse_iso_date(since_text, field="since")
-    )
-    refuse_backwards(since, until)
+    since, until = trailing_period(context, since_text, until_text, days=7)
     page = week_close(context.database.connection, since=since, until=until, late_days=late_days)
     lines = [
         f"week       {since.isoformat()}..{until.isoformat()}",

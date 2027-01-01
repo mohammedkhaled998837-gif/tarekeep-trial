@@ -67,12 +67,12 @@ def collection_run(
         f"""
         SELECT p.id, p.code, p.name, p.phone, p.email,
                (SELECT MAX(s.occurred_on) FROM settlements AS s
-                 WHERE s.party_id = p.id AND {live_collected("s")})
+                 WHERE s.party_id = p.id AND s.occurred_on <= :on AND {live_collected("s", ":on")})
         FROM parties AS p
         WHERE p.active = 1
         ORDER BY p.code
         """,
-        {},
+        {"on": today.isoformat()},
     ).fetchall()
     out: list[CollectionTarget] = []
     for row in rows:

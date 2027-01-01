@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.reservation_queue import missed_pickups
 from tarekeep.errors import InputError
 
@@ -23,7 +20,7 @@ from tarekeep.errors import InputError
     show_default=True,
     help="Only promises at least this many days late.",
 )
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def no_shows(context: AppContext, over_days: int, out_path: str | None) -> None:
     """Reservations whose pickup day has gone by and nobody came."""
@@ -43,26 +40,21 @@ def no_shows(context: AppContext, over_days: int, out_path: str | None) -> None:
         )
         for item in found
     ]
-    lines = list(
-        table(("RESERVATION", "PARTY", "TYPE", "QTY", "PICKUP", "DAYS LATE", "NOTE"), rows)
+    promised = sum(item.quantity for item in found)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("RESERVATION", "PARTY", "TYPE", "QTY", "PICKUP", "DAYS LATE", "NOTE"),
+        csv_headers=("reservation", "party", "type", "quantity", "pickup_on", "days_late", "note"),
+        closing=(
+            f"{len(found)} promise(s) missed, {promised} container(s) still held"
+            if found
+            else "every promise that has come due was collected",
+        ),
+        payload={
+            "missed": [item.payload() for item in found],
+            "count": len(found),
+            "quantity": promised,
+        },
     )
-    lines.append("")
-    if found:
-        promised = sum(item.quantity for item in found)
-        lines.append(f"{len(found)} promise(s) missed, {promised} container(s) still held")
-    else:
-        lines.append("every promise that has come due was collected")
-    payload: dict[str, object] = {
-        "missed": [item.payload() for item in found],
-        "count": len(found),
-        "quantity": sum(item.quantity for item in found),
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("reservation", "party", "type", "quantity", "pickup_on", "days_late", "note"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)

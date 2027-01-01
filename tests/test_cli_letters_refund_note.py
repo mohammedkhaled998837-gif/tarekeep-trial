@@ -84,6 +84,8 @@ def depot(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Path:
             "--amount",
             "40.00",
             "--refunded",
+            "--note",
+            "Advance credit",
             "--method",
             "transfer",
             "--on",
@@ -105,9 +107,10 @@ def test_the_refund_and_the_balance_are_written(
     reading = json.loads(capsys.readouterr().out)
     assert reading["refund"]["amount_cents"] == 4000
     assert reading["refund"]["method"] == "transfer"
-    assert reading["held_cents"] == 10000
+    assert reading["held_cents"] == 6000
     page = target.read_text(encoding="utf-8")
     assert "40.00" in page
+    assert "60.00" in page
     assert "100.00" in page
     assert "transfer" in page
 

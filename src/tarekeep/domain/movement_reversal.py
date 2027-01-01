@@ -5,7 +5,7 @@ never edits history: a reversal records the opposite movement, signed, with the
 original named in its reference, so the ledger shows both what was claimed and
 what corrected it.
 
-Only an issue or a return can be reversed, and only while nothing else has
+An issue, return, transfer or loss can be reversed while nothing else has
 happened to the containers or lots it touched. Once a keg has moved on, undoing
 the movement that sent it out is not a correction, it is a different story, and
 the operator has to record it as one.
@@ -19,14 +19,15 @@ from datetime import date
 from tarekeep.clock import Clock
 from tarekeep.domain import movement_records, periods, pool_balances
 from tarekeep.domain.containers import require_container, transition
-from tarekeep.domain.holdings import consume_from
+from tarekeep.domain.holdings import consume_from, open_holding, require_within_limit
+from tarekeep.domain.movement_custody import send_out
 from tarekeep.domain.movement_reversal_kinds import (
     refuse_second_reversal,
     require_untouched_lot,
     reverse_return,
     reverse_transfer,
 )
-from tarekeep.domain.movement_targets import require_held_by
+from tarekeep.domain.movement_targets import party_of, require_held_by, resolve
 from tarekeep.domain.parties import require_party
 from tarekeep.domain.permissions import require_capability
 from tarekeep.domain.transitions import next_state
@@ -34,7 +35,9 @@ from tarekeep.errors import RuleViolation
 from tarekeep.spec.enums import Capability, ContainerState, MovementKind
 from tarekeep.spec.models import Actor, Container, Movement, Party
 
-REVERSIBLE = frozenset({MovementKind.ISSUE, MovementKind.RETURN, MovementKind.TRANSFER})
+REVERSIBLE = frozenset(
+    {MovementKind.ISSUE, MovementKind.RETURN, MovementKind.TRANSFER, MovementKind.LOSS}
+)
 
 
 def reverse(
@@ -70,7 +73,9 @@ def reverse(
             kind=original.kind.value,
         )
     refuse_second_reversal(connection, original)
-    when = original.occurred_on if on is None else on
+    when = on or original.occurred_on
+    if original.kind is MovementKind.LOSS and on is None:
+        when = _correction_day(connection, clock, original.occurred_on)
     periods.require_not_before(
         when,
         floor=original.occurred_on,
@@ -78,6 +83,7 @@ def reverse(
         subject="reversal",
     )
     if original.kind is MovementKind.ISSUE:
+        _require_issue_period(connection, original, when)
         return _reverse_issue(
             connection, clock, actor=actor, original=original, reason=reason, on=when
         )
@@ -158,7 +164,9 @@ def _take_the_stock_back(
     )
 
 
-def _close_the_lot(connection: sqlite3.Connection, *, original: Movement, reversal_id: str) -> None:
+def _close_the_lot(
+    connection: sqlite3.Connection, *, original: Movement, reversal_id: str, on: date
+) -> None:
     """Consume the lot the issue opened, which is what puts the liability back."""
     lot = connection.execute(
         "SELECT id FROM deposit_holdings WHERE issue_movement_id = ?",
@@ -175,7 +183,7 @@ def _close_the_lot(connection: sqlite3.Connection, *, original: Movement, revers
         holding_id=str(lot["id"]),
         quantity=original.quantity,
         movement_id=reversal_id,
-        on=original.occurred_on,
+        on=on,
     )
 
 
@@ -214,5 +222,203 @@ def _reverse_issue(
         reversal_id=reversal.id,
         on=on,
     )
-    _close_the_lot(connection, original=original, reversal_id=reversal.id)
+    _close_the_lot(connection, original=original, reversal_id=reversal.id, on=on)
     return reversal
+
+
+def _require_issue_period(connection: sqlite3.Connection, original: Movement, when: date) -> None:
+    try:
+        periods.require_open(connection, when)
+    except RuleViolation as exc:
+        raise RuleViolation(
+            f"{exc}. For a pooled quantity change use movements correct-quantity {original.id} "
+            "with --quantity and --reason. For a cancellation use movements reverse with --on.",
+            code=exc.code,
+            **exc.details,
+        ) from exc
+
+
+def _correction_day(connection: sqlite3.Connection, clock: Clock, original: date) -> date:
+    for period in periods.listing(connection, include_open=False):
+        if period.period_start <= original <= period.period_end:
+            return clock.now().date()
+    return original
+
+
+def _correction_mark(original: Movement) -> str:
+    return f"correction of {original.id}"
+
+
+def _corrected_by(connection: sqlite3.Connection, original: Movement) -> int:
+    """What earlier corrections already added to this issue, or took off it."""
+    return int(
+        connection.execute(
+            f"""SELECT COALESCE(SUM(CASE WHEN m.kind = 'issue' THEN m.quantity
+                                        ELSE -m.quantity END), 0)
+                FROM movements AS m
+                WHERE m.reference = ? AND {movement_records.live_movement("m")}""",
+            (_correction_mark(original),),
+        ).fetchone()[0]
+    )
+
+
+def _correct_by_difference(
+    connection: sqlite3.Connection,
+    clock: Clock,
+    *,
+    actor: Actor,
+    original: Movement,
+    party: Party,
+    lot: sqlite3.Row,
+    difference: int,
+    reason: str,
+    on: date,
+) -> Movement:
+    """Book only the difference once part of the issue has moved on.
+
+    What came back stays as it was recorded. Fewer containers leave this lot and no
+    other; more join it at the price and the age of the day the rest went out.
+    """
+    if not reason.strip():
+        raise RuleViolation("a correction needs a reason", code="movement.missing_reason")
+    periods.require_not_before(
+        on,
+        floor=original.occurred_on,
+        code="movement.reversal_before_original",
+        subject="correction",
+    )
+    left = int(lot["quantity_outstanding"])
+    if left + difference < 0:
+        raise RuleViolation(
+            f"only {left} of {original.id} are still out, so {-difference} cannot come off it",
+            code="movement.correction_exceeds_outstanding",
+            movement=original.id,
+            outstanding=left,
+        )
+    added = difference > 0
+    rate = int(lot["rate_cents"])
+    if added:
+        require_within_limit(
+            connection, party_id=party.id, additional_cents=difference * rate, on=on
+        )
+    correction = movement_records.insert(
+        connection,
+        clock,
+        actor=actor,
+        kind=MovementKind.ISSUE if added else MovementKind.RETURN,
+        type_id=original.type_id,
+        quantity=abs(difference),
+        from_party_id=None if added else party.id,
+        to_party_id=party.id if added else None,
+        occurred_on=on,
+        reference=_correction_mark(original),
+        note=reason,
+    )
+    pool_balances.transfer_between(
+        connection,
+        type_id=original.type_id,
+        from_party_id=None if added else party.id,
+        to_party_id=party.id if added else None,
+        quantity=abs(difference),
+    )
+    if added:
+        open_holding(
+            connection,
+            party_id=party.id,
+            type_id=original.type_id,
+            issue_movement_id=correction.id,
+            rate_cents=rate,
+            quantity=difference,
+            issued_on=date.fromisoformat(str(lot["issued_on"])),
+            acquired_on=on,
+        )
+    else:
+        consume_from(
+            connection,
+            holding_id=str(lot["id"]),
+            quantity=-difference,
+            movement_id=correction.id,
+            on=on,
+        )
+    return correction
+
+
+def correct_quantity(
+    connection: sqlite3.Connection,
+    clock: Clock,
+    *,
+    actor: Actor,
+    movement_id: str,
+    quantity: int,
+    reason: str,
+    on: date | None = None,
+) -> Movement:
+    """Put a pooled issue right, preserving both the contracted price and the age."""
+    require_capability(actor, Capability.RECORD_MOVEMENT)
+    original = movement_records.by_id(connection, movement_id)
+    if original.kind is not MovementKind.ISSUE or original.to_party_id is None:
+        raise RuleViolation(
+            "only a pooled issue has a correctable quantity", code="movement.not_correctable"
+        )
+    target = resolve(
+        connection,
+        type_reference=original.type_id,
+        party_reference=original.to_party_id,
+        serials=(),
+        quantity=quantity,
+    )
+    party = party_of(target)
+    refuse_second_reversal(connection, original)
+    difference = quantity - original.quantity - _corrected_by(connection, original)
+    if not difference:
+        raise RuleViolation("that quantity is already recorded", code="movement.same_quantity")
+    lot = connection.execute(
+        """SELECT id, rate_cents, issued_on, quantity_issued, quantity_outstanding
+           FROM deposit_holdings WHERE issue_movement_id = ?""",
+        (original.id,),
+    ).fetchone()
+    if lot is None:
+        raise RuleViolation("the issue has no lot", code="movement.reversal_conflict")
+    on = on or _correction_day(connection, clock, original.occurred_on)
+    if int(lot["quantity_outstanding"]) != int(lot["quantity_issued"]):
+        return _correct_by_difference(
+            connection,
+            clock,
+            actor=actor,
+            original=original,
+            party=party,
+            lot=lot,
+            difference=difference,
+            reason=reason,
+            on=on,
+        )
+    reverse(connection, clock, actor=actor, movement_id=original.id, reason=reason, on=on)
+    rate = int(lot["rate_cents"])
+    require_within_limit(connection, party_id=party.id, additional_cents=quantity * rate, on=on)
+    replacement = movement_records.insert(
+        connection,
+        clock,
+        actor=actor,
+        kind=MovementKind.ISSUE,
+        type_id=original.type_id,
+        quantity=quantity,
+        from_party_id=None,
+        to_party_id=party.id,
+        occurred_on=on,
+        reference=original.reference,
+        note=reason,
+    )
+    send_out(
+        connection, clock, actor=actor, target=target, occurred_on=on, movement_id=replacement.id
+    )
+    open_holding(
+        connection,
+        party_id=party.id,
+        type_id=original.type_id,
+        issue_movement_id=replacement.id,
+        rate_cents=rate,
+        quantity=quantity,
+        issued_on=date.fromisoformat(str(lot["issued_on"])),
+        acquired_on=on,
+    )
+    return replacement

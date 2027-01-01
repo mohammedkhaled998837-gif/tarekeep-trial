@@ -139,7 +139,7 @@ def review(connection: sqlite3.Connection, *, period_start: date, period_end: da
     ).fetchone()
     open_counts = int(
         connection.execute(
-            "SELECT COUNT(*) FROM count_sessions WHERE status != 'posted'"
+            "SELECT COUNT(*) FROM count_sessions WHERE status IN ('open', 'closed')"
         ).fetchone()[0]
     )
     runs = int(

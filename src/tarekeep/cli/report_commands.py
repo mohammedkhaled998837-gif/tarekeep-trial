@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.dates import day_or_today
-from tarekeep.cli.output import Report, emit, table
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.container_types import list_types, require_type
 from tarekeep.domain.holding_queries import (
     exposure_cents,
@@ -33,7 +30,7 @@ def reports() -> None:
 @click.option("--tag", "tag", default=None, help="Only the customers carrying this label.")
 @click.option("--as-of", "as_of_text", default=None, help="Read a past day instead of today.")
 @click.option("--type", "type_reference", default=None, help="Only one container type.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.option(
     "--by",
     "by",
@@ -94,13 +91,15 @@ def exposure(
             for row in rows
         ],
     }
-    lines = list(table(("CODE", "NAME", "QTY", "VALUE"), rows))
-    lines.append(f"total {format_cents(total)}")
-    if out_path is not None:
-        target = write_csv(out_path, headers=("code", "name", "quantity", "value"), rows=rows)
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("CODE", "NAME", "QTY", "VALUE"),
+        csv_headers=("code", "name", "quantity", "value"),
+        footer=(f"total {format_cents(total)}",),
+        payload=payload,
+    )
 
 
 def _exposure_on(
@@ -134,10 +133,6 @@ def _exposure_on(
                 format_cents(value),
             )
         )
-    lines = list(table(("CODE", "TYPE", "QTY", "VALUE"), rows))
-    if not rows:
-        lines.append(f"nothing was out on {on.isoformat()}")
-    lines.append(f"total {format_cents(total)} on {on.isoformat()}")
     payload = {
         "as_of": on.isoformat(),
         "total_value_cents": total,
@@ -147,11 +142,16 @@ def _exposure_on(
             for code, type_code, quantity, value in rows
         ],
     }
-    if out_path is not None:
-        target = write_csv(out_path, headers=("code", "type", "quantity", "value"), rows=rows)
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("CODE", "TYPE", "QTY", "VALUE"),
+        csv_headers=("code", "type", "quantity", "value"),
+        empty=f"nothing was out on {on.isoformat()}",
+        footer=(f"total {format_cents(total)} on {on.isoformat()}",),
+        payload=payload,
+    )
 
 
 def _exposure_by_type(
@@ -184,13 +184,15 @@ def _exposure_by_type(
             for row in rows
         ],
     }
-    lines = list(table(("CODE", "NAME", "QTY", "VALUE"), rows))
-    lines.append(f"total {format_cents(total)}")
-    if out_path is not None:
-        target = write_csv(out_path, headers=("code", "name", "quantity", "value"), rows=rows)
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("CODE", "NAME", "QTY", "VALUE"),
+        csv_headers=("code", "name", "quantity", "value"),
+        footer=(f"total {format_cents(total)}",),
+        payload=payload,
+    )
 
 
 @reports.command("liability")
@@ -202,7 +204,7 @@ def _exposure_by_type(
 )
 @click.option("--party", "party_reference", default=None, help="Only one party.")
 @click.option("--tag", "tag", default=None, help="Only the customers carrying this label.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def liability(
     context: AppContext,
@@ -240,10 +242,6 @@ def liability(
         )
     ]
     total = sum(value for _, value in totals.values())
-    lines = list(table(("PARTY", "TYPE", "QTY", "VALUE"), rows))
-    if not rows:
-        lines.append(f"nothing was owed on {on.isoformat()}")
-    lines.append(f"total {format_cents(total)} on {on.isoformat()}")
     payload = {
         "as_of": on.isoformat(),
         "total_value_cents": total,
@@ -258,11 +256,16 @@ def liability(
             for (party_id, type_id), (quantity, value) in sorted(totals.items())
         ],
     }
-    if out_path is not None:
-        target = write_csv(out_path, headers=("party", "type", "quantity", "value"), rows=rows)
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PARTY", "TYPE", "QTY", "VALUE"),
+        csv_headers=("party", "type", "quantity", "value"),
+        empty=f"nothing was owed on {on.isoformat()}",
+        footer=(f"total {format_cents(total)} on {on.isoformat()}",),
+        payload=payload,
+    )
 
 
 @reports.command("revaluation")
@@ -274,7 +277,7 @@ def liability(
     default=None,
     help="The day to value; today by default. A past day is read as it stood then.",
 )
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def revaluation(
     context: AppContext,
@@ -302,13 +305,6 @@ def revaluation(
         )
         for line in sorted(holding.lines, key=lambda line: parties.get(line.party_id, ""))
     ]
-    lines = list(table(("PARTY", "QTY", "ON THE BOOK", "AT THE NEW RATE", "MOVE"), rows))
-    if not rows:
-        lines.append(f"nothing of {container_type.code} was out on {on.isoformat()}")
-    lines.append(
-        f"{container_type.code} at {format_cents(new_rate_cents)} would move the book by "
-        f"{format_cents(holding.delta_cents)} on {on.isoformat()}"
-    )
     payload = {
         "type_code": container_type.code,
         "rate_cents": new_rate_cents,
@@ -332,15 +328,19 @@ def revaluation(
             for line in sorted(holding.lines, key=lambda line: parties.get(line.party_id, ""))
         ],
     }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("party", "quantity", "book_value", "value_at_rate", "move"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PARTY", "QTY", "ON THE BOOK", "AT THE NEW RATE", "MOVE"),
+        csv_headers=("party", "quantity", "book_value", "value_at_rate", "move"),
+        empty=f"nothing of {container_type.code} was out on {on.isoformat()}",
+        footer=(
+            f"{container_type.code} at {format_cents(new_rate_cents)} would move the book by "
+            f"{format_cents(holding.delta_cents)} on {on.isoformat()}",
+        ),
+        payload=payload,
+    )
 
 
 @reports.command("trend")
@@ -349,7 +349,7 @@ def revaluation(
 )
 @click.option("--type", "type_reference", default=None, help="Only one container type.")
 @click.option("--as-of", "as_of_text", default=None, help="The last day to read; today by default.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def trend(
     context: AppContext,
@@ -376,10 +376,6 @@ def trend(
             )
         )
         previous = point.value_cents
-    lines = list(table(("MONTH END", "QTY", "VALUE", "CHANGE"), rows))
-    if not rows:
-        lines.append("nothing to read")
-    lines.append(f"moved {format_cents(reading.change_cents)} over {len(rows)} month end(s)")
     payload = {
         "as_of": on.isoformat(),
         "months": months,
@@ -396,12 +392,13 @@ def trend(
             for point in reading.points
         ],
     }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("month_end", "quantity", "value", "change"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("MONTH END", "QTY", "VALUE", "CHANGE"),
+        csv_headers=("month_end", "quantity", "value", "change"),
+        empty="nothing to read",
+        footer=(f"moved {format_cents(reading.change_cents)} over {len(rows)} month end(s)",),
+        payload=payload,
+    )

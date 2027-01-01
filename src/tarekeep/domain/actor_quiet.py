@@ -47,11 +47,14 @@ def quiet_actors(
     rows = connection.execute(
         """
         SELECT a.name, a.role, a.active,
-               (SELECT MAX(e.at) FROM audit_events AS e WHERE e.actor_id = a.id),
-               (SELECT COUNT(*) FROM audit_events AS e WHERE e.actor_id = a.id)
+               (SELECT MAX(e.at) FROM audit_events AS e
+                WHERE e.actor_id = a.id AND date(e.at) <= :on),
+               (SELECT COUNT(*) FROM audit_events AS e
+                WHERE e.actor_id = a.id AND date(e.at) <= :on)
         FROM actors AS a
         ORDER BY a.name
-        """
+        """,
+        {"on": on.isoformat()},
     ).fetchall()
     out = [
         QuietActor(

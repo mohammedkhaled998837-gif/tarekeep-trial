@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.settlement_queries import live_settlement
 
 
 @dataclass(frozen=True)
@@ -65,19 +66,21 @@ def receipt_gaps(connection: sqlite3.Connection, *, since: date, until: date) ->
     """Read the settlements between two days and pull out the ones with no reference."""
     bounds = {"since": to_iso_date(since), "until": to_iso_date(until)}
     total = connection.execute(
-        """
+        f"""
         SELECT COUNT(*), COALESCE(SUM(amount_cents), 0)
         FROM settlements
         WHERE occurred_on >= :since AND occurred_on <= :until
+          AND {live_settlement("settlements", ":until")}
         """,
         bounds,
     ).fetchone()
     rows = connection.execute(
-        """
+        f"""
         SELECT s.id, p.code, p.name, s.kind, s.amount_cents, s.occurred_on, s.note
         FROM settlements AS s
         JOIN parties AS p ON p.id = s.party_id
         WHERE s.occurred_on >= :since AND s.occurred_on <= :until
+          AND {live_settlement("s", ":until")}
           AND (s.reference IS NULL OR TRIM(s.reference) = '')
         ORDER BY s.amount_cents DESC, s.occurred_on, p.code
         """,

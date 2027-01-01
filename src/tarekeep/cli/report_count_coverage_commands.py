@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.dates import day_or_today
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.count_coverage import count_coverage
 
 
@@ -23,7 +20,7 @@ from tarekeep.domain.count_coverage import count_coverage
     default=None,
     help="Only the types not counted for at least this many days.",
 )
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def count_coverage_report(
     context: AppContext, as_of_text: str | None, over_days: int | None, out_path: str | None
@@ -48,25 +45,19 @@ def count_coverage_report(
         )
         for item in found
     ]
-    lines = list(table(("TYPE", "NAME", "COUNTS", "LAST COUNTED", "DAYS"), rows))
-    if not rows:
-        lines.append("no container type is on the book")
-    else:
-        never = [item for item in found if item.last_counted_on is None]
-        lines.append("")
-        lines.append(f"{len(found)} type(s), {len(never)} never counted, as of {on.isoformat()}")
-    payload: dict[str, object] = {
-        "as_of": on.isoformat(),
-        "count": len(found),
-        "never_counted": sum(1 for item in found if item.last_counted_on is None),
-        "types": [item.payload(on) for item in found],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("type", "name", "counts", "last_counted", "days"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    never = [item for item in found if item.last_counted_on is None]
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("TYPE", "NAME", "COUNTS", "LAST COUNTED", "DAYS"),
+        csv_headers=("type", "name", "counts", "last_counted", "days"),
+        empty="no container type is on the book",
+        closing=(f"{len(found)} type(s), {len(never)} never counted, as of {on.isoformat()}",),
+        payload={
+            "as_of": on.isoformat(),
+            "count": len(found),
+            "never_counted": len(never),
+            "types": [item.payload(on) for item in found],
+        },
+    )

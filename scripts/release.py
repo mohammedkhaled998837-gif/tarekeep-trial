@@ -59,6 +59,8 @@ fingerprint = _log.fingerprint
 count_passed = _gates.count_passed
 
 HEADING = re.compile(r"^## \[?(?P<version>\d+\.\d+\.\d+)\]?", re.MULTILINE)
+# Windows refuses a command line that names every file at once.
+HASH_BATCH = 64
 DECLARED = re.compile(r'^version = "(?P<version>[^"]+)"', re.MULTILINE)
 
 
@@ -89,6 +91,34 @@ def require_clean_tree(
         raise Refused(f"{'; '.join(problems)}: {listed}")
     if refresh_code not in (0, 1):  # 1 means it refreshed something, not a failure
         raise Refused(f"git update-index --refresh failed with status {refresh_code}")
+
+
+def rewritten_paths(root: Path, run_command: Runner) -> list[str]:
+    """Tracked files whose contents differ from the index, whatever their dates say.
+
+    An edit that keeps a file's size and timestamp survives an index refresh, so git is
+    asked to hash the files as it would when adding them.
+    """
+    listing = run_command(["git", "ls-files", "--stage", "-z"], root)
+    if listing.returncode != 0:
+        raise Refused(f"git ls-files failed:\n{listing.stderr}")
+    tracked: dict[str, str] = {}
+    for row in listing.stdout.split("\0"):
+        if row.startswith("100"):
+            metadata, path = row.split("\t", 1)
+            tracked[path] = metadata.split()[1]
+    paths = list(tracked)
+    changed: list[str] = []
+    for offset in range(0, len(paths), HASH_BATCH):
+        batch = paths[offset : offset + HASH_BATCH]
+        hashed = run_command(["git", "hash-object", "--", *batch], root)
+        digests = hashed.stdout.split()
+        if hashed.returncode != 0 or len(digests) != len(batch):
+            raise Refused(f"git hash-object failed:\n{hashed.stderr}")
+        changed.extend(
+            path for path, digest in zip(batch, digests, strict=True) if digest != tracked[path]
+        )
+    return changed
 
 
 def require_versions(pyproject: str, changelog: str, version: str) -> None:
@@ -181,6 +211,9 @@ def release(
         staged_code=staged.returncode,
         untracked=untracked.stdout,
     )
+    rewritten = rewritten_paths(root, run_command)
+    if rewritten:
+        raise Refused(f"the working tree has changes: {', '.join(rewritten)}")
     log.append("tree: clean")
 
     require_versions(

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.movement_records import live_movement
 
 
 @dataclass(frozen=True)
@@ -44,11 +45,11 @@ def issue_sizes(
 ) -> tuple[IssueSize, ...]:
     """Every customer issued stock in the period, the biggest handful first."""
     rows = connection.execute(
-        """
+        f"""
         SELECT p.code, p.name, COUNT(*), COALESCE(SUM(m.quantity), 0)
         FROM movements AS m
         JOIN parties AS p ON p.id = m.to_party_id
-        WHERE m.kind = 'issue'
+        WHERE m.kind = 'issue' AND {live_movement("m", ":until")}
           AND m.occurred_on >= :since AND m.occurred_on <= :until
         GROUP BY p.id
         """,

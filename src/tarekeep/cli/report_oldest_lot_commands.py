@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.dates import day_or_today
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.oldest_lots import oldest_lots
 from tarekeep.domain.parties import require_party
 from tarekeep.money import format_cents
@@ -26,7 +23,7 @@ from tarekeep.money import format_cents
 )
 @click.option("--party", "party_reference", default=None, help="Only one party.")
 @click.option("--as-of", "as_of_text", default=None, help="The day to age against; today.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def oldest_lots_report(
     context: AppContext,
@@ -53,27 +50,23 @@ def oldest_lots_report(
         )
         for lot in lots
     ]
-    lines = list(table(("PARTY", "TYPE", "ISSUED", "DAYS", "OUT", "VALUE"), rows))
-    if not rows:
-        lines.append(f"nothing is out on {on.isoformat()}")
-    else:
-        lines.append("")
-        lines.append(
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PARTY", "TYPE", "ISSUED", "DAYS", "OUT", "VALUE"),
+        csv_headers=("party", "type", "issued", "days", "out", "value"),
+        empty=f"nothing is out on {on.isoformat()}",
+        closing=(
             f"{len(lots)} lot(s), {format_cents(sum(lot.value_cents for lot in lots))} out on "
-            f"{on.isoformat()}, oldest {lots[0].age_days(on)} day(s)"
+            f"{on.isoformat()}, oldest {lots[0].age_days(on)} day(s)",
         )
-    payload: dict[str, object] = {
-        "as_of": on.isoformat(),
-        "count": len(lots),
-        "value_cents": sum(lot.value_cents for lot in lots),
-        "lots": [lot.payload(on) for lot in lots],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("party", "type", "issued", "days", "out", "value"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+        if lots
+        else (),
+        payload={
+            "as_of": on.isoformat(),
+            "count": len(lots),
+            "value_cents": sum(lot.value_cents for lot in lots),
+            "lots": [lot.payload(on) for lot in lots],
+        },
+    )

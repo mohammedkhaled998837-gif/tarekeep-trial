@@ -2,33 +2,26 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.output import Report, emit, table
+from tarekeep.cli.dates import from_to
 from tarekeep.cli.report_commands import reports
-from tarekeep.clock import parse_iso_date
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.rate_changes import rate_changes
-from tarekeep.errors import InputError
 from tarekeep.money import format_cents
 
 
 @reports.command("rate-changes")
 @click.option("--from", "from_text", required=True, help="First day of the period.")
 @click.option("--to", "to_text", required=True, help="Last day of the period.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def rate_changes_report(
     context: AppContext, from_text: str, to_text: str, out_path: str | None
 ) -> None:
     """Every deposit price that took effect in the period, with what was issued at it."""
-    since = parse_iso_date(from_text, field="from")
-    until = parse_iso_date(to_text, field="to")
-    if since > until:
-        raise InputError("from is after to", code="input.range_backwards")
+    since, until = from_to(from_text, to_text)
     found = rate_changes(context.database.connection, since=since, until=until)
     rows = [
         (
@@ -42,25 +35,21 @@ def rate_changes_report(
         )
         for item in found
     ]
-    lines = list(table(("TYPE", "FROM", "WAS", "NOW", "MOVED", "LOTS", "CONTAINERS"), rows))
-    lines.append("")
-    lines.append(
-        f"{len(found)} price(s) changed in the period"
-        if found
-        else "no deposit price changed in the period"
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("TYPE", "FROM", "WAS", "NOW", "MOVED", "LOTS", "CONTAINERS"),
+        csv_headers=("type", "from", "was", "now", "moved", "lots", "containers"),
+        closing=(
+            f"{len(found)} price(s) changed in the period"
+            if found
+            else "no deposit price changed in the period",
+        ),
+        payload={
+            "since": since.isoformat(),
+            "until": until.isoformat(),
+            "changes": [item.payload() for item in found],
+            "count": len(found),
+        },
     )
-    payload: dict[str, object] = {
-        "since": since.isoformat(),
-        "until": until.isoformat(),
-        "changes": [item.payload() for item in found],
-        "count": len(found),
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("type", "from", "was", "now", "moved", "lots", "containers"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)

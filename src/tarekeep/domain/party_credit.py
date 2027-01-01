@@ -11,8 +11,8 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
-from tarekeep.clock import to_iso_date
-from tarekeep.domain.holding_queries import outstanding_as_of
+from tarekeep.domain.parties import list_parties
+from tarekeep.domain.settlement_queries import positions_as_of
 from tarekeep.spec.enums import PartyRole
 
 
@@ -48,34 +48,16 @@ def party_credits(connection: sqlite3.Connection, *, on: date) -> tuple[PartyCre
     with what was still out of them then, not the position recorded now. A customer who
     returned the last crate in December still owed the deposit in November.
     """
-    rows = connection.execute(
-        """
-        SELECT p.id, p.code, p.name,
-               COALESCE((
-                   SELECT SUM(CASE WHEN s.kind = 'collected'
-                                   THEN s.amount_cents ELSE -s.amount_cents END)
-                   FROM settlements AS s
-                   WHERE s.party_id = p.id AND s.occurred_on <= :on
-               ), 0) AS cash
-        FROM parties AS p
-        WHERE p.role = :customer
-        """,
-        {"on": to_iso_date(on), "customer": PartyRole.CUSTOMER.value},
-    ).fetchall()
-    owed: dict[str, int] = {}
-    for holding in outstanding_as_of(connection, on=on):
-        owed[holding.party_id] = (
-            owed.get(holding.party_id, 0) + holding.rate_cents * holding.quantity_outstanding
-        )
+    accounts = positions_as_of(connection, on=on)
     out = [
         PartyCredit(
-            party_code=str(row[1]),
-            party_name=str(row[2]),
-            cash_cents=int(row[3]),
-            owed_cents=owed.get(str(row[0]), 0),
+            party_code=party.code,
+            party_name=party.name,
+            cash_cents=account.held_cents,
+            owed_cents=account.liability_cents,
         )
-        for row in rows
-        if int(row[3]) > owed.get(str(row[0]), 0)
+        for party in list_parties(connection, role=PartyRole.CUSTOMER, include_inactive=True)
+        if (account := accounts.get(party.id)) and account.difference_cents > 0
     ]
     out.sort(key=lambda item: (-item.excess_cents, item.party_code))
     return tuple(out)

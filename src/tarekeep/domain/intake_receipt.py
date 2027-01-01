@@ -20,6 +20,7 @@ from tarekeep.domain.letter_render import (
     paragraph,
     rows_table,
 )
+from tarekeep.domain.movement_records import live_movement
 from tarekeep.domain.rate_lookup import list_rates, rate_on
 from tarekeep.money import format_cents
 
@@ -61,11 +62,11 @@ def intake_receipt(
     """The receipt for one customer's returns, and the movements it names."""
     rates = list_rates(connection)
     rows = connection.execute(
-        """
+        f"""
         SELECT m.occurred_on, t.code, t.id, m.quantity
         FROM movements AS m
         JOIN container_types AS t ON t.id = m.type_id
-        WHERE m.from_party_id = :party AND m.kind = 'return'
+        WHERE m.from_party_id = :party AND m.kind = 'return' AND {live_movement("m", ":until")}
           AND m.occurred_on >= :since AND m.occurred_on <= :until
         ORDER BY m.occurred_on, t.code
         """,

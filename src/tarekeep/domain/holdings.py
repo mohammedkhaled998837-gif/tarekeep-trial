@@ -166,6 +166,8 @@ def consume(
     for holding in open_holdings(connection, party_id=party_id, type_id=type_id):
         if remaining == 0:
             break
+        if holding.acquired_on > on:
+            continue
         take = min(remaining, holding.quantity_outstanding)
         left = holding.quantity_outstanding - take
         connection.execute(

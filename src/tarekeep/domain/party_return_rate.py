@@ -12,9 +12,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
-from tarekeep.clock import to_iso_date
-
-HUNDRED = 100
+from tarekeep.domain.return_rates import per_hundred, return_totals
 
 
 @dataclass(frozen=True)
@@ -29,7 +27,7 @@ class ReturnRate:
     @property
     def rate(self) -> float:
         """Containers back for every hundred issued."""
-        return self.returned * HUNDRED / self.issued if self.issued else 0.0
+        return per_hundred(self.issued, self.returned)
 
     @property
     def kept(self) -> int:
@@ -52,29 +50,5 @@ def party_return_rates(
     connection: sqlite3.Connection, *, since: date, until: date
 ) -> tuple[ReturnRate, ...]:
     """Every customer issued stock in the period, the weakest return rate first."""
-    rows = connection.execute(
-        """
-        SELECT p.code, p.name,
-               COALESCE(SUM(CASE WHEN m.kind = 'issue' THEN m.quantity ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN m.kind = 'return' THEN m.quantity ELSE 0 END), 0)
-        FROM movements AS m
-        JOIN parties AS p
-          ON p.id = CASE WHEN m.kind = 'issue' THEN m.to_party_id ELSE m.from_party_id END
-        WHERE m.kind IN ('issue', 'return')
-          AND m.occurred_on >= :since AND m.occurred_on <= :until
-        GROUP BY p.id
-        """,
-        {"since": to_iso_date(since), "until": to_iso_date(until)},
-    ).fetchall()
-    out = [
-        ReturnRate(
-            party_code=str(row[0]),
-            party_name=str(row[1]),
-            issued=int(row[2]),
-            returned=int(row[3]),
-        )
-        for row in rows
-        if int(row[2]) > 0
-    ]
-    out.sort(key=lambda item: (item.rate, -item.issued, item.party_code))
-    return tuple(out)
+    totals = return_totals(connection, since=since, until=until, by="party")
+    return tuple(ReturnRate(*row) for row in totals)

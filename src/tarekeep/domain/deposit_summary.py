@@ -15,7 +15,7 @@ from datetime import date
 from tarekeep.clock import to_iso_date
 from tarekeep.domain.collection_rate import collection_rate
 from tarekeep.domain.holding_queries import liability_as_of
-from tarekeep.domain.settlement_queries import cash_held_as_of
+from tarekeep.domain.settlement_queries import cash_held_as_of, forfeited_as_of
 
 
 @dataclass(frozen=True)
@@ -29,6 +29,7 @@ class DepositSummary:
     refunded_cents: int
     held_cents: int
     owed_cents: int
+    forfeited_cents: int
 
     @property
     def net_moved_cents(self) -> int:
@@ -49,6 +50,7 @@ class DepositSummary:
             "collected_cents": self.collected_cents,
             "refunded_cents": self.refunded_cents,
             "net_moved_cents": self.net_moved_cents,
+            "forfeited_cents": self.forfeited_cents,
             "held_cents": self.held_cents,
             "owed_cents": self.owed_cents,
             "gap_cents": self.gap_cents,
@@ -58,23 +60,14 @@ class DepositSummary:
 def deposit_summary(connection: sqlite3.Connection, *, since: date, until: date) -> DepositSummary:
     """Read the period's deposit movement and the position it left on ``until``."""
     reading = collection_rate(connection, since=since, until=until)
-    owed = 0
-    # The same party appears once per type in the liability map, so its cash is read once
-    # per distinct party rather than once per row.
-    held = 0
-    seen: set[str] = set()
-    for (party_id, _type_id), (_quantity, value) in liability_as_of(connection, on=until).items():
-        owed += value
-        if party_id in seen:
-            continue
-        seen.add(party_id)
-        held += cash_held_as_of(connection, on=until, party_id=party_id)
+    owed = sum(value for _, value in liability_as_of(connection, on=until).values())
     return DepositSummary(
         since=since,
         until=until,
         charged_cents=reading.charged_cents,
         collected_cents=reading.collected_cents,
         refunded_cents=reading.refunded_cents,
-        held_cents=held,
+        held_cents=cash_held_as_of(connection, on=until),
+        forfeited_cents=forfeited_as_of(connection, on=until),
         owed_cents=owed,
     )

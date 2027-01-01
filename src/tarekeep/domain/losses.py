@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.movement_records import live_movement
 from tarekeep.errors import InputError
 from tarekeep.spec.enums import MovementKind
 from tarekeep.store.sql import movement_value_cents
@@ -84,7 +85,8 @@ def losses(
         FROM movements AS m
         JOIN container_types AS t ON t.id = m.type_id
         LEFT JOIN parties AS p ON p.id = COALESCE(m.from_party_id, m.to_party_id)
-        WHERE m.kind IN ({kinds})
+        WHERE {live_movement("m", ":end")}
+          AND m.kind IN ({kinds})
           AND m.occurred_on BETWEEN :start AND :end
           AND (:party_id IS NULL OR m.from_party_id = :party_id OR m.to_party_id = :party_id)
           AND (:type_id IS NULL OR m.type_id = :type_id)

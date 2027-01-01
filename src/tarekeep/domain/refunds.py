@@ -16,9 +16,8 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
-from tarekeep.domain.holding_queries import liability_as_of
 from tarekeep.domain.parties import list_parties
-from tarekeep.domain.settlement_queries import COLLECTED, settlements
+from tarekeep.domain.settlement_queries import COLLECTED, positions_as_of, settlements
 from tarekeep.spec.models import Settlement
 
 
@@ -58,45 +57,28 @@ def refunds(
     tag: str | None = None,
 ) -> Refunds:
     """Read what is refundable on a day, oldest money first in each party's queue."""
-    tagged: set[str] | None = None
-    if tag is not None and tag.strip():
-        tagged = {
-            str(row[0])
-            for row in connection.execute(
-                "SELECT party_id FROM party_tags WHERE tag = ?",
-                (" ".join(tag.split()).lower(),),
-            ).fetchall()
-        }
-    owed_by_party: dict[str, int] = {}
-    for (held_party, _), (_, value) in liability_as_of(connection, on=on).items():
-        owed_by_party[held_party] = owed_by_party.get(held_party, 0) + value
+    accounts = positions_as_of(connection, on=on)
     lines: list[RefundLine] = []
-    for party in list_parties(connection):
+    for party in list_parties(connection, tag=tag, include_inactive=True):
         if party_id is not None and party.id != party_id:
             continue
-        if tagged is not None and party.id not in tagged:
+        account = accounts.get(party.id)
+        if account is None or account.difference_cents <= 0 or account.difference_cents < min_cents:
             continue
-        history = settlements(connection, party_id=party.id, period_end=on)
-        held = sum(
-            entry.amount_cents if entry.kind == COLLECTED else -entry.amount_cents
-            for entry in history
-        )
-        refundable = held - owed_by_party.get(party.id, 0)
-        if refundable <= 0 or refundable < min_cents:
-            continue
+        history = settlements(connection, party_id=party.id, period_end=on, live_only=True)
         lines.append(
             RefundLine(
                 party_code=party.code,
-                refundable_cents=refundable,
-                since=_oldest_open_collection(history),
+                refundable_cents=account.difference_cents,
+                since=_oldest_open_collection(history, account.forfeited_cents),
             )
         )
     return Refunds(on=on, lines=tuple(sorted(lines, key=lambda line: line.party_code)))
 
 
-def _oldest_open_collection(history: list[Settlement]) -> date | None:
+def _oldest_open_collection(history: list[Settlement], forfeited: int) -> date | None:
     """The date of the earliest payment still not handed back, oldest money first."""
-    refunded = sum(entry.amount_cents for entry in history if entry.kind != COLLECTED)
+    refunded = forfeited + sum(entry.amount_cents for entry in history if entry.kind != COLLECTED)
     for entry in history:
         if entry.kind != COLLECTED:
             continue

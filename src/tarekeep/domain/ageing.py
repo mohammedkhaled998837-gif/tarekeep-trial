@@ -69,7 +69,7 @@ def rows(
                ), 0)) * h.rate_cents) AS value_cents
         FROM deposit_holdings AS h
         WHERE (:party_id IS NULL OR h.party_id = :party_id)
-          AND h.issued_on <= :as_of
+          AND h.acquired_on <= :as_of
           AND h.quantity_issued - COALESCE((
               SELECT SUM(hc.quantity) FROM holding_consumptions AS hc
               JOIN movements AS m ON m.id = hc.movement_id
@@ -165,7 +165,7 @@ def _grouped(connection: sqlite3.Connection, *, as_of: date, group: str) -> list
                ), 0)) * h.rate_cents) AS value_cents
         FROM deposit_holdings AS h
         {join}
-        WHERE h.issued_on <= :as_of
+        WHERE h.acquired_on <= :as_of
         GROUP BY g.id, age_days
         ORDER BY {order}, age_days
         """,

@@ -18,6 +18,7 @@ from tarekeep.domain import losses as loss_report
 from tarekeep.domain import movements, payout_runs, period_review
 from tarekeep.domain.parties import list_parties
 from tarekeep.domain.refunds import refunds as refundable
+from tarekeep.domain.settlement_queries import forfeited_as_of
 from tarekeep.domain.statement_ledger import opening_value
 from tarekeep.errors import InputError
 
@@ -42,6 +43,7 @@ class PeriodSummary:
     payout_cents: int
     refundable_cents: int
     overrides: int
+    forfeited_cents: int
     reversals: int = 0
 
     @property
@@ -66,6 +68,7 @@ class PeriodSummary:
             "late_changes": self.late_changes,
             "payout_runs": self.payout_runs,
             "payout_cents": self.payout_cents,
+            "forfeited_cents": self.forfeited_cents,
             "refundable_cents": self.refundable_cents,
             "overrides": self.overrides,
             "reversals": self.reversals,
@@ -125,7 +128,9 @@ def summarise(
     # that says what the book was worth without saying what was paid back and what was let
     # past a cap leaves the two questions an owner asks to a second report.
     paid_out = [
-        run for run in payout_runs.runs(connection, since=period_start) if run[1] <= period_end
+        run
+        for run in payout_runs.runs(connection, since=period_start, until=period_end)
+        if not run[5]
     ]
     return PeriodSummary(
         period_start=period_start,
@@ -142,6 +147,7 @@ def summarise(
         late_changes=late,
         payout_runs=len(paid_out),
         payout_cents=sum(run[4] for run in paid_out),
+        forfeited_cents=forfeited_as_of(connection, on=period_end),
         refundable_cents=refundable(connection, on=period_end).total_cents,
         overrides=len(
             movements.cap_overrides(connection, period_start=period_start, period_end=period_end)

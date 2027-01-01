@@ -14,7 +14,7 @@ from datetime import date
 from tarekeep.clock import to_iso_date
 from tarekeep.domain.holding_queries import outstanding_as_of
 from tarekeep.domain.movement_records import live_movement
-from tarekeep.domain.settlement_queries import live_collected
+from tarekeep.domain.settlement_queries import CASH_BALANCES
 
 
 @dataclass(frozen=True)
@@ -54,18 +54,14 @@ def refund_ready(connection: sqlite3.Connection, *, on: date) -> tuple[RefundRea
     rows = connection.execute(
         f"""
         SELECT p.id, p.code, p.name,
-               COALESCE(SUM(CASE WHEN {live_collected("s")} THEN s.amount_cents ELSE 0 END), 0)
-               - COALESCE(SUM(CASE WHEN s.kind = 'refunded' THEN s.amount_cents ELSE 0 END), 0)
-               AS held,
+               s.held,
                (SELECT MAX(m.occurred_on) FROM movements AS m
                 WHERE (m.from_party_id = p.id OR m.to_party_id = p.id)
-                  AND {live_movement("m")}
+                  AND {live_movement("m", ":on")}
                   AND m.occurred_on <= :on)
-        FROM settlements AS s
+        FROM ({CASH_BALANCES}) AS s
         JOIN parties AS p ON p.id = s.party_id
-        WHERE s.occurred_on <= :on
-        GROUP BY p.id
-        HAVING held > 0
+        WHERE s.held > 0
         ORDER BY held DESC, p.code
         """,
         {"on": to_iso_date(on)},

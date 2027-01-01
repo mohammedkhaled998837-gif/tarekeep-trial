@@ -8,8 +8,8 @@ from datetime import date
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.output import Report, emit, table, yes_no
+from tarekeep.cli.report_output import finish_report
 from tarekeep.clock import parse_iso_date
 from tarekeep.domain.containers import (
     history,
@@ -109,23 +109,16 @@ def list_command(
         )
         for container in found
     ]
-    lines = list(table(("SERIAL", "STATE", "HOLDER", "ACQUIRED", "NOTE"), rows))
-    payload: dict[str, object] = {
-        "containers": [container.payload() for container in found],
-        "count": len(found),
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("serial", "state", "holder", "acquired", "note"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(
-        Report(payload=payload, lines=tuple(lines)),
-        as_json=context.as_json,
-        out=sys.stdout,
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("SERIAL", "STATE", "HOLDER", "ACQUIRED", "NOTE"),
+        csv_headers=("serial", "state", "holder", "acquired", "note"),
+        payload={
+            "containers": [container.payload() for container in found],
+            "count": len(found),
+        },
     )
 
 

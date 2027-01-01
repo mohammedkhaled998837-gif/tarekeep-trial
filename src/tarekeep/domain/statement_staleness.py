@@ -43,6 +43,7 @@ def staleness(connection: sqlite3.Connection, statement_id: str) -> Staleness:
         LEFT JOIN movements AS m
           ON m.occurred_on BETWEEN s.period_start AND s.period_end
          AND m.recorded_at > s.generated_at
+         AND (m.from_party_id = s.party_id OR m.to_party_id = s.party_id)
         WHERE s.id = ?
         GROUP BY s.id
         """,
@@ -75,6 +76,7 @@ def stale_statements(connection: sqlite3.Connection) -> list[Staleness]:
         LEFT JOIN movements AS m
           ON m.occurred_on BETWEEN s.period_start AND s.period_end
          AND m.recorded_at > s.generated_at
+         AND (m.from_party_id = s.party_id OR m.to_party_id = s.party_id)
         WHERE s.status = 'issued'
         GROUP BY s.id
         HAVING COUNT(m.id) > 0

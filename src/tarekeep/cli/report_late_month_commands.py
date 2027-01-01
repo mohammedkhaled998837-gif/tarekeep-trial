@@ -2,30 +2,18 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.dates import day_or_today, require_months
-from tarekeep.cli.output import Report, emit, table
+from tarekeep.cli.dates import months_option, trend_end, trend_until
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.late_months import DEFAULT_OVER_DAYS, heaviest_month, late_months
 from tarekeep.money import format_cents
 
-DEFAULT_MONTHS = 6
-
 
 @reports.command("late-months")
-@click.option(
-    "--months",
-    "months",
-    type=int,
-    default=DEFAULT_MONTHS,
-    show_default=True,
-    help="How many months back to read.",
-)
+@months_option()
 @click.option(
     "--over-days",
     "over_days",
@@ -34,10 +22,8 @@ DEFAULT_MONTHS = 6
     show_default=True,
     help="Days out before a lot counts as late.",
 )
-@click.option(
-    "--until", "until_text", default=None, help="Day to read back from; today by default."
-)
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@trend_until
+@csv_option
 @click.pass_obj
 def late_months_report(
     context: AppContext,
@@ -47,8 +33,7 @@ def late_months_report(
     out_path: str | None,
 ) -> None:
     """Stock that had been out too long at each of the last month ends."""
-    until = day_or_today(context, until_text, field="until")
-    require_months(months)
+    until = trend_end(context, until_text, months)
     if over_days < 1:
         raise click.BadParameter(
             "a lot cannot be late before it goes out", param_hint="--over-days"
@@ -60,7 +45,7 @@ def late_months_report(
         (item.month, str(item.lots), str(item.quantity), format_cents(item.value_cents))
         for item in found
     ]
-    lines = list(table(("MONTH", "LOTS", "CONTAINERS", "VALUE"), rows))
+    lines = []
     heaviest = heaviest_month(found)
     if heaviest is None:
         lines.append(f"nothing was out past {over_days} day(s) in the last {months} month(s)")
@@ -70,18 +55,17 @@ def late_months_report(
             f"heaviest month end: {heaviest.month}, {heaviest.quantity} container(s) at "
             f"{format_cents(heaviest.value_cents)}"
         )
-    payload: dict[str, object] = {
-        "until": until.isoformat(),
-        "months": months,
-        "over_days": over_days,
-        "points": [item.payload() for item in found],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("month", "lots", "containers", "value_cents"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("MONTH", "LOTS", "CONTAINERS", "VALUE"),
+        csv_headers=("month", "lots", "containers", "value"),
+        footer=lines,
+        payload={
+            "until": until.isoformat(),
+            "months": months,
+            "over_days": over_days,
+            "points": [item.payload() for item in found],
+        },
+    )

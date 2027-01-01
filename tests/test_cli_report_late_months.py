@@ -110,5 +110,5 @@ def test_the_rows_can_be_written_to_csv(
     target = tmp_path / "late.csv"
     assert run(depot, "reports", "late-months", "--months", "2", "--out", str(target)) == 0
     body = target.read_text(encoding="utf-8")
-    assert "month,lots,containers,value_cents" in body
+    assert "month,lots,containers,value" in body
     assert "2026-04,1,5,50.00" in body

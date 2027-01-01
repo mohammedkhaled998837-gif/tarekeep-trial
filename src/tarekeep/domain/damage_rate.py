@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.movement_records import live_movement
 
 HUNDRED = 100
 
@@ -46,14 +47,14 @@ def damage_rates(
 ) -> tuple[DamageRate, ...]:
     """Every type issued in the period, the worst damage rate first."""
     rows = connection.execute(
-        """
+        f"""
         SELECT t.code, t.name,
                COALESCE(SUM(CASE WHEN m.kind = 'issue' THEN m.quantity ELSE 0 END), 0),
                COALESCE(SUM(CASE WHEN m.kind = 'damage' THEN m.quantity ELSE 0 END), 0)
         FROM movements AS m
         JOIN container_types AS t ON t.id = m.type_id
         WHERE m.occurred_on >= :since AND m.occurred_on <= :until
-          AND m.kind IN ('issue', 'damage')
+          AND m.kind IN ('issue', 'damage') AND {live_movement("m", ":until")}
         GROUP BY t.id
         """,
         {"since": to_iso_date(since), "until": to_iso_date(until)},

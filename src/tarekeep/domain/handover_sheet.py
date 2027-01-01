@@ -18,6 +18,8 @@ from tarekeep.domain.letter_render import (
     paragraph,
     rows_table,
 )
+from tarekeep.domain.movement_records import live_movement
+from tarekeep.domain.settlement_queries import live_collected, live_refunded
 from tarekeep.money import format_cents
 
 
@@ -38,18 +40,20 @@ def _facts(connection: sqlite3.Connection, *, on: date) -> HandoverFacts:
     """The day's counts and money, read in one pass each."""
     day = on.isoformat()
     moved = connection.execute(
-        """
+        f"""
         SELECT COUNT(*),
                COALESCE(SUM(CASE WHEN kind = 'issue' THEN quantity ELSE 0 END), 0),
                COALESCE(SUM(CASE WHEN kind = 'return' THEN quantity ELSE 0 END), 0)
-        FROM movements WHERE occurred_on = :day
+        FROM movements AS m WHERE occurred_on = :day AND {live_movement("m", ":day")}
         """,
         {"day": day},
     ).fetchone()
     money = connection.execute(
-        """
-        SELECT COALESCE(SUM(CASE WHEN kind = 'collected' THEN amount_cents ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN kind = 'refunded' THEN amount_cents ELSE 0 END), 0)
+        f"""
+        SELECT COALESCE(SUM(CASE WHEN {live_collected("settlements", ":day")}
+                   THEN amount_cents ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN {live_refunded("settlements", ":day")}
+                   THEN amount_cents ELSE 0 END), 0)
         FROM settlements WHERE occurred_on = :day
         """,
         {"day": day},

@@ -9,7 +9,6 @@ place to the other in one transaction.
 from __future__ import annotations
 
 import sqlite3
-from typing import Any
 
 from tarekeep.errors import RuleViolation
 
@@ -102,11 +101,3 @@ def transfer_between(
 def total_on_site(connection: sqlite3.Connection, *, type_id: str) -> int:
     """How many of a pooled type the operator holds at its own sites."""
     return balance_at(connection, type_id=type_id, party_id=None)
-
-
-def payload_for(connection: sqlite3.Connection, *, type_id: str) -> dict[str, Any]:
-    """A location-to-quantity map for reports."""
-    return {
-        ("site" if party_id is None else party_id): quantity
-        for party_id, quantity in balances(connection, type_id=type_id)
-    }

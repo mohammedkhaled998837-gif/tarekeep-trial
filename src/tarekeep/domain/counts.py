@@ -100,6 +100,17 @@ def open_session(
                 reference=location_reference,
             )
         party_id = party.id
+    active = connection.execute(
+        """SELECT id FROM count_sessions WHERE location_party_id IS ?
+           AND status IN ('open', 'closed')""",
+        (party_id,),
+    ).fetchone()
+    if active:
+        raise RuleViolation(
+            f"Count {active[0]} is unfinished. Use counts show {active[0]} before opening another.",
+            code="count.unfinished",
+            session=str(active[0]),
+        )
     session_id = next_identifier(connection, COUNT_SESSION)
     connection.execute(
         """

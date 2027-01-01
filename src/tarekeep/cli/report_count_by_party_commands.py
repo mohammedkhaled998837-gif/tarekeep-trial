@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.dates import day_or_today
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.count_by_party import count_by_party
 from tarekeep.money import format_cents
 
@@ -24,7 +21,7 @@ from tarekeep.money import format_cents
     default=None,
     help="Only the sites not counted for at least this many days.",
 )
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def count_site_report(
     context: AppContext, as_of_text: str | None, over_days: int | None, out_path: str | None
@@ -50,26 +47,20 @@ def count_site_report(
         )
         for item in found
     ]
-    lines = list(table(("PARTY", "NAME", "COUNTS", "LAST COUNTED", "DAYS", "OUT", "VALUE"), rows))
-    if not rows:
-        lines.append(f"no customer site is holding stock on {on.isoformat()}")
-    else:
-        never = sum(1 for item in found if item.last_counted_on is None)
-        lines.append("")
-        lines.append(f"{len(found)} site(s) holding stock, {never} never counted")
-    payload: dict[str, object] = {
-        "as_of": on.isoformat(),
-        "count": len(found),
-        "never_counted": sum(1 for item in found if item.last_counted_on is None),
-        "value_cents": sum(item.value_cents for item in found),
-        "sites": [item.payload(on) for item in found],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("party", "name", "counts", "last_counted", "days", "out", "value_cents"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    never = sum(1 for item in found if item.last_counted_on is None)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PARTY", "NAME", "COUNTS", "LAST COUNTED", "DAYS", "OUT", "VALUE"),
+        csv_headers=("party", "name", "counts", "last_counted", "days", "out", "value"),
+        empty=f"no customer site is holding stock on {on.isoformat()}",
+        closing=(f"{len(found)} site(s) holding stock, {never} never counted",),
+        payload={
+            "as_of": on.isoformat(),
+            "count": len(found),
+            "never_counted": never,
+            "value_cents": sum(item.value_cents for item in found),
+            "sites": [item.payload(on) for item in found],
+        },
+    )

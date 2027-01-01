@@ -7,9 +7,9 @@ import sys
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.dormancy import NEVER_SEEN, biggest_accounts, quiet_parties
 from tarekeep.errors import InputError
 from tarekeep.money import format_cents
@@ -80,7 +80,7 @@ def top_parties(context: AppContext, limit: int, by: str, tag: str | None) -> No
     help="Only the quiet ones still holding containers or cash.",
 )
 @click.option("--tag", "tag", default=None, help="Only the customers carrying this label.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def dormant(
     context: AppContext,
@@ -112,28 +112,23 @@ def dormant(
         )
         for item in found
     ]
-    lines = list(table(("PARTY", "NAME", "LAST SEEN", "DAYS QUIET", "OUT", "CASH", "REACH"), rows))
-    lines.append("")
-    if found:
-        lines.append(
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PARTY", "NAME", "LAST SEEN", "DAYS QUIET", "OUT", "CASH", "REACH"),
+        csv_headers=("party", "name", "last_seen", "days_quiet", "out", "cash", "reach"),
+        closing=(
             f"{len(found)} quiet customer(s) holding "
             f"{sum(item.containers_out for item in found)} container(s) and "
             f"{format_cents(sum(item.cash_cents for item in found))} of deposit"
-        )
-    else:
-        lines.append(f"every customer has been heard from in the last {over_days} days")
-    payload: dict[str, object] = {
-        "quiet": [item.payload() for item in found],
-        "count": len(found),
-        "containers_out": sum(item.containers_out for item in found),
-        "cash_cents": sum(item.cash_cents for item in found),
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("party", "name", "last_seen", "days_quiet", "out", "cash", "reach"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+            if found
+            else f"every customer has been heard from in the last {over_days} days",
+        ),
+        payload={
+            "quiet": [item.payload() for item in found],
+            "count": len(found),
+            "containers_out": sum(item.containers_out for item in found),
+            "cash_cents": sum(item.cash_cents for item in found),
+        },
+    )

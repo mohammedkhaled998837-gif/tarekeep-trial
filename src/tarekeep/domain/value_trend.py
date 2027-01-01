@@ -52,7 +52,7 @@ def value_trend(
                        ), 0) AS remaining,
                        h.rate_cents
                 FROM deposit_holdings AS h
-                WHERE h.issued_on <= :end
+                WHERE h.acquired_on <= :end
                   AND (h.closed_on IS NULL OR h.closed_on > :end)
             )
             WHERE remaining > 0

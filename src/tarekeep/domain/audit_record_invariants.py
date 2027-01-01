@@ -95,12 +95,7 @@ def statements_add_up(connection: sqlite3.Connection) -> Check:
 
 
 def closed_periods_hold_no_movements(connection: sqlite3.Connection) -> Check:
-    """A closed period must not contain a movement.
-
-    The tool refuses one, so a row here means either the close is wrong or
-    something wrote around the tool. Both are worth a finding rather than a
-    guess.
-    """
+    """An entry must be on the signed record before the close, even within one second."""
     rows = connection.execute(
         """
         SELECT m.id, m.occurred_on, c.id AS period_id
@@ -108,12 +103,19 @@ def closed_periods_hold_no_movements(connection: sqlite3.Connection) -> Check:
         JOIN closed_periods AS c
           ON c.reopened_at IS NULL
          AND m.occurred_on BETWEEN c.period_start AND c.period_end
+        WHERE m.recorded_at > c.closed_at OR NOT EXISTS (
+            SELECT 1 FROM audit_events AS entry
+            JOIN audit_events AS closing ON closing.entity_id = c.id
+              AND closing.action = 'period.close' AND entry.position < closing.position
+            WHERE entry.entity_type = 'movement' AND entry.entity_id = m.id
+              AND json_extract(entry.after_json, '$.occurred_on') = m.occurred_on
+        )
         ORDER BY m.occurred_on, m.id
         """
     ).fetchall()
     return Check(
         name="closed_periods_hold_no_movements",
-        description="no movement is dated inside a closed period",
+        description="every movement in a closed period was recorded before the close",
         passed=not rows,
         checked=int(connection.execute("SELECT count(*) FROM closed_periods").fetchone()[0]),
         failures=tuple(
@@ -124,12 +126,7 @@ def closed_periods_hold_no_movements(connection: sqlite3.Connection) -> Check:
 
 
 def closed_periods_hold_no_settlements(connection: sqlite3.Connection) -> Check:
-    """A closed period must not contain money either.
-
-    The close refuses a movement dated inside it, and cash is the other half of the
-    same month: a settlement posted after the close would change the cash figure the
-    month was signed off on without reopening it.
-    """
+    """A payment in a closed period must have been recorded before the close."""
     rows = connection.execute(
         """
         SELECT s.id, s.occurred_on, c.id AS period_id
@@ -137,12 +134,19 @@ def closed_periods_hold_no_settlements(connection: sqlite3.Connection) -> Check:
         JOIN closed_periods AS c
           ON c.reopened_at IS NULL
          AND s.occurred_on BETWEEN c.period_start AND c.period_end
+        WHERE s.recorded_at > c.closed_at OR NOT EXISTS (
+            SELECT 1 FROM audit_events AS entry
+            JOIN audit_events AS closing ON closing.entity_id = c.id
+              AND closing.action = 'period.close' AND entry.position < closing.position
+            WHERE entry.action LIKE 'settlement.%' AND json_extract(entry.after_json, '$.id') = s.id
+              AND json_extract(entry.after_json, '$.occurred_on') = s.occurred_on
+        )
         ORDER BY s.occurred_on, s.id
         """
     ).fetchall()
     return Check(
         name="closed_periods_hold_no_settlements",
-        description="no settlement is dated inside a closed period",
+        description="every settlement in a closed period was recorded before the close",
         passed=not rows,
         checked=int(connection.execute("SELECT count(*) FROM closed_periods").fetchone()[0]),
         failures=tuple(
@@ -214,10 +218,17 @@ def cash_reads_the_same_way_twice(connection: sqlite3.Connection) -> Check:
     allowed on one reading and refused on the other is the kind of difference an operator
     only finds out about at the counter.
     """
-    # The day to read is the day the last settlement was typed, not the newest date in
+    # Read the last recorded cash event, including a loss or recovery, not the newest date in
     # the book: a row dated ahead of the day it was recorded is exactly the kind of edit
     # this check exists to find, and reading the newest date would hide it.
-    newest = connection.execute("SELECT max(recorded_at) FROM settlements").fetchone()[0]
+    newest = connection.execute(
+        """SELECT MAX(recorded_at) FROM (
+               SELECT MAX(recorded_at) AS recorded_at FROM settlements
+               UNION ALL
+               SELECT MAX(m.recorded_at) FROM movements AS m
+               JOIN deposit_forfeitures AS f ON f.id = m.id
+           )"""
+    ).fetchone()[0]
     if newest is None:
         return Check(
             name="cash_reads_the_same_way_twice",

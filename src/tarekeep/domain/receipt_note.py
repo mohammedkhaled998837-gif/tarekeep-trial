@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.domain.letter_render import detail_list, heading_line, page, paragraph
+from tarekeep.domain.settlement_queries import forfeited_as_of, live_settlement
 from tarekeep.errors import InputError
 from tarekeep.money import format_cents
 
@@ -34,7 +35,8 @@ def receipt_note(connection: sqlite3.Connection, *, settlement_id: str) -> tuple
     """The receipt for one settlement, and the facts on it."""
     row = connection.execute(
         """
-        SELECT s.id, p.code, p.name, s.kind, s.amount_cents, s.occurred_on, s.reference
+        SELECT s.id, p.code, p.name, s.kind, s.amount_cents, s.occurred_on,
+               s.reference, p.id, s.reverses_settlement_id
         FROM settlements AS s
         JOIN parties AS p ON p.id = s.party_id
         WHERE s.id = :id
@@ -47,12 +49,18 @@ def receipt_note(connection: sqlite3.Connection, *, settlement_id: str) -> tuple
             code="settlement.not_found",
             settlement=settlement_id,
         )
+    if row[8] is not None:
+        raise InputError(
+            f"{settlement_id} corrects {row[8]}. Use parties settlements {row[1]} --corrections.",
+            code="settlement.correction",
+        )
     held = connection.execute(
-        """
+        f"""
         SELECT COALESCE(SUM(CASE WHEN kind = 'collected' THEN amount_cents ELSE 0 END), 0)
                - COALESCE(SUM(CASE WHEN kind = 'refunded' THEN amount_cents ELSE 0 END), 0)
         FROM settlements
         WHERE party_id = (SELECT party_id FROM settlements WHERE id = :id)
+          AND {live_settlement("settlements", receipt=True)}
           AND (occurred_on < :on OR (occurred_on = :on AND id <= :id))
         """,
         {"id": settlement_id, "on": str(row[5])},
@@ -65,7 +73,8 @@ def receipt_note(connection: sqlite3.Connection, *, settlement_id: str) -> tuple
         amount_cents=int(row[4]),
         on=date.fromisoformat(str(row[5])),
         reference=None if row[6] is None else str(row[6]),
-        held_cents=int(held[0] or 0),
+        held_cents=int(held[0] or 0)
+        - forfeited_as_of(connection, on=date.fromisoformat(str(row[5])), party_id=str(row[7])),
     )
     body: list[str] = [
         paragraph(f"{facts.party_name} ({facts.party_code})"),

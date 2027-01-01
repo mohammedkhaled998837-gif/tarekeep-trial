@@ -2,22 +2,19 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.dates import day_or_today
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.party_credit import party_credits
 from tarekeep.money import format_cents
 
 
 @reports.command("party-credit")
 @click.option("--on", "on_text", default=None, help="Day to read the book on; today by default.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def party_credit_report(context: AppContext, on_text: str | None, out_path: str | None) -> None:
     """Customers holding more cash with the depot than their stock carries, the largest first."""
@@ -33,27 +30,21 @@ def party_credit_report(context: AppContext, on_text: str | None, out_path: str 
         )
         for item in found
     ]
-    lines = list(table(("PARTY", "NAME", "CASH", "STOCK", "IN CREDIT"), rows))
-    if not rows:
-        lines.append(f"no customer is in credit on {on.isoformat()}")
-    else:
-        lines.append("")
-        lines.append(
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PARTY", "NAME", "CASH", "STOCK", "IN CREDIT"),
+        csv_headers=("party", "name", "cash", "owed", "excess"),
+        empty=f"no customer is in credit on {on.isoformat()}",
+        closing=(
             f"{len(found)} customer(s) in credit, "
-            f"{format_cents(sum(item.excess_cents for item in found))} held beyond the stock"
-        )
-    payload: dict[str, object] = {
-        "on": on.isoformat(),
-        "count": len(found),
-        "excess_cents": sum(item.excess_cents for item in found),
-        "parties": [item.payload() for item in found],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("party", "name", "cash_cents", "owed_cents", "excess_cents"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+            f"{format_cents(sum(item.excess_cents for item in found))} held beyond the stock",
+        ),
+        payload={
+            "on": on.isoformat(),
+            "count": len(found),
+            "excess_cents": sum(item.excess_cents for item in found),
+            "parties": [item.payload() for item in found],
+        },
+    )

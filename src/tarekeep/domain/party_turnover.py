@@ -13,8 +13,6 @@ from datetime import date, datetime
 
 from tarekeep.clock import to_iso_date
 
-SWITCHES = ("party.activate", "party.deactivate", "type.activate", "type.retire")
-
 
 @dataclass(frozen=True)
 class Turnover:

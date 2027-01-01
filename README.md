@@ -67,12 +67,12 @@ The ledger is a single SQLite file. Point at one with `--db` (or `TAREKEEP_DB`);
 the default is `./tarekeep.sqlite`, created private on first use.
 
 ```bash
-tarekeep --db pool.sqlite actors add "Nadia Fouad" --role supervisor
-tarekeep --db pool.sqlite --actor "Nadia Fouad" parties add ACME "Acme North Depot"
-tarekeep --db pool.sqlite --actor "Nadia Fouad" types add KEG50 "Fifty litre keg" \
+tarekeep --db pool.sqlite actors add Counter --role supervisor
+tarekeep --db pool.sqlite --actor Counter parties add ACME "Acme North Depot"
+tarekeep --db pool.sqlite --actor Counter types add KEG50 "Fifty litre keg" \
   --deposit 30.00 --from 2026-01-01
-tarekeep --db pool.sqlite --actor "Nadia Fouad" containers register K-1001 --type KEG50
-tarekeep --db pool.sqlite --actor "Nadia Fouad" movements issue --type KEG50 \
+tarekeep --db pool.sqlite --actor Counter containers register K-1001 --type KEG50
+tarekeep --db pool.sqlite --actor Counter movements issue --type KEG50 \
   --party ACME --serial K-1001 --on 2026-01-05
 tarekeep --db pool.sqlite reports exposure
 tarekeep --db pool.sqlite reports liability --as-of 2026-01-31
@@ -86,6 +86,47 @@ answers the same question for a day in the past, which is a different number:
 a keg returned in February does not reduce what was owed on the thirty-first
 of January. Both read the same lots and the same rate history, so the two
 never disagree about a day they share.
+
+## Collect a deposit and pay it back
+
+Continue in the example ledger above. A second customer takes ten pooled kegs at
+30.00 each. Four go missing and six come back. The loss transfers 120.00 to the
+depot on 27 November. The six returns release 180.00 for payment.
+
+```bash
+tarekeep --db pool.sqlite --actor Counter parties add BETA "Beta Depot"
+tarekeep --db pool.sqlite --actor Counter types add KEG "Steel keg" --tracking pooled --deposit 30.00 --from 2026-01-01
+tarekeep --db pool.sqlite --actor Counter movements intake --type KEG --quantity 10 --on 2026-11-01
+tarekeep --db pool.sqlite --actor Counter movements issue --party BETA --type KEG --quantity 10 --on 2026-11-25 --reference D1
+tarekeep --db pool.sqlite --actor Counter parties settle BETA --collected --amount 300.00 --reference R1 --on 2026-11-25
+tarekeep --db pool.sqlite --actor Counter movements loss --party BETA --type KEG --quantity 4 --on 2026-11-27
+tarekeep --db pool.sqlite --actor Counter movements return --party BETA --type KEG --quantity 6 --on 2026-11-28
+tarekeep --db pool.sqlite reports reconciliation --party BETA --as-of 2026-11-28
+tarekeep --db pool.sqlite --actor Counter parties pay-out --on 2026-11-29 --dry-run
+tarekeep --db pool.sqlite --actor Counter parties pay-out --on 2026-11-29
+```
+
+A payout run covers every eligible customer. Check the preview before paying.
+For BETA, 300.00 collected less 120.00 forfeited and 180.00 refunded leaves
+0.00 held. If a loss happens before collection, a negative balance shows what
+the customer still owes. Record the payment with `parties settle --collected`.
+
+- For a found keg, use `movements reverse` with the loss ID and a reason.
+  Reversing a loss in a closed month defaults to today. This restores the
+  whole loss at its original rates. Record the actual return with `movements return`.
+- To put the quantity of a pooled issue right, use `movements correct-quantity` with
+  the movement ID, `--quantity` for the correct total and `--reason`. The posting
+  defaults to the issue date, or today after closing. The lot keeps its original age.
+  Once part of it has come back, only the difference is booked.
+- For money on the wrong account, use `parties reverse-settlement` with the
+  receipt ID and `--reason`, then record it against the correct account.
+  Use `--allow-duplicate` only for genuinely separate payments or dockets.
+  A manual advance against stock still out requires a written `--note`.
+- If a docket changed the balance during a count, a second signer can use
+  `counts cancel` with the closed count ID and `--reason`, then start a fresh count.
+  `parties show` lists the commands to clear the account in order. After confirming
+  the returns and payments, use `statements close` with the open statement ID
+  and `--reason` to clear it without creating a receipt.
 
 ## Data model
 
@@ -122,14 +163,14 @@ the history of a mistake stays visible instead of being edited away.
 | --- | --- |
 | `db status` / `db migrate` / `db verify` / `db healthcheck` | Where the ledger is, what it holds, whether its own invariants still hold, and whether the installation is usable right now |
 | `actors add \| list \| show \| rename \| activate \| deactivate` | Who may sign changes |
-| `parties add \| list \| show \| rename \| limit \| rate \| rates \| settle \| settlements \| activate \| deactivate` | Customers, carriers and depots, their deposit cap, the deposit agreed with one party for one container type, and the deposit money actually taken and handed back |
+| `parties add \| list \| show \| rename \| limit \| rate \| rates \| settle \| settlements \| reverse-settlement \| pay-out \| reverse-pay-out \| activate \| deactivate` | Customers, carriers and depots, their deposit cap, the deposit agreed with one party for one container type, and the deposit money actually taken and handed back |
 | `types add \| list \| show \| rate \| rates \| rename \| retire \| restore` | Container types and their deposit price history |
 | `containers register \| list \| show \| history` | Individual containers, by serial, and every movement one of them took part in |
-| `movements intake \| issue [--reservation] \| return \| transfer \| loss \| damage \| release \| scrap \| reverse \| list \| show` | What happened to the pool, the trace behind one entry, and the reversal of a wrong one |
-| `counts open \| record \| import \| close \| post \| list \| show` | Physical counts of pooled stock and the variances they turn up |
+| `movements intake \| issue [--reservation] \| return \| transfer \| loss \| damage \| release \| scrap \| reverse \| correct-quantity \| list \| show` | What happened to the pool, the trace behind one entry, and the reversal of a wrong one |
+| `counts open \| record \| import \| close \| cancel \| post \| list \| show` | Physical counts of pooled stock and the variances they turn up |
 | `reservations add \| list \| show \| fulfil \| cancel \| expire \| capacity` | Promises of pooled stock for a pickup day, the capacity they leave free, and the lapse that gives it back |
 | `periods close \| reopen \| list \| show \| review \| changes` | The months already reported, the reopen that lets one be corrected, a month's readiness checklist, and what landed after the figures went out |
-| `statements generate \| generate-all \| supersede [--dispute] \| dispute \| disputes \| resolve \| stale \| show \| list \| render \| render-all \| export` | Period statements per party, one at a time or for everyone, a printable HTML page for the customer, a CSV of their lines, and the customer's claim that one is wrong with the decision on it |
+| `statements generate \| generate-all \| close \| supersede [--dispute] \| dispute \| disputes \| resolve \| stale \| show \| list \| render \| render-all \| export` | Period statements per party, one at a time or for everyone, a printable HTML page for the customer, a CSV of their lines, and the customer's claim that one is wrong with the decision on it |
 | `reports overview \| exposure [--party] [--type] [--by party|type] [--out] \| reconciliation [--party] [--only-differences] [--refunds-due] [--out] \| headroom \| ageing [--by bucket|party|type] \| pool \| losses \| quarantine \| summary \| promises \| settlements \| day \| activity \| aged-loss \| settings \| set` | One screen of the whole ledger, exposure, the cash held against the deposit owed with the gap between them, deposit headroom, ageing, pool position, where containers were lost, what is waiting for inspection, one period end to end, which promises were kept, deposit money in and out, every correction with the receipt it cancels, the day book, traffic over a period, the write-off run |
 | `ledger backup \| verify \| restore \| metrics \| export \| export-party \| export-movements \| import-parties \| import-types \| import-containers \| import-movements` | Verified copies of the ledger, the pool's numbers as Prometheus text, the whole ledger as JSON, a party's data as JSON, the movement journal as CSV, and the bulk imports that open a new ledger |
 
@@ -172,7 +213,7 @@ stdout when `--json` is in force. Codes are stable strings such as
   while it waits in quarantine.
 - Statements are built from the ledger and checked against the holdings behind
   every movement before they are issued.
-- History is never edited: a wrongly entered issue, return or transfer is reversed
+- A wrongly entered issue, return, transfer or loss is reversed
   by a signed movement that names the original, and only while nothing else has
   touched the containers or lots involved.
 - A party can carry a deposit cap; an issue or a surplus count that would take it

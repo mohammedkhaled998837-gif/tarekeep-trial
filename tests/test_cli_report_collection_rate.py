@@ -109,6 +109,8 @@ def test_a_refund_comes_off_the_net(depot: Path, capsys: pytest.CaptureFixture[s
             "--amount",
             "5.00",
             "--refunded",
+            "--note",
+            "Advance against stock still out",
             "--on",
             "2026-12-22",
         )

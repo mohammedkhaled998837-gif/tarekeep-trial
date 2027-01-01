@@ -14,7 +14,7 @@ from typing import Any
 
 from tarekeep.clock import Clock, from_timestamp, parse_iso_date, to_iso_date, to_timestamp
 from tarekeep.domain import audit, periods
-from tarekeep.errors import InputError, NotFoundError
+from tarekeep.errors import InputError, NotFoundError, RuleViolation
 from tarekeep.identifiers import MOVEMENT
 from tarekeep.spec.enums import MovementKind
 from tarekeep.spec.models import Actor, Movement
@@ -39,6 +39,45 @@ def clean_text(raw: str | None, *, field: str, limit: int) -> str | None:
             length=len(text),
         )
     return text
+
+
+def check_docket(
+    connection: sqlite3.Connection,
+    *,
+    kind: MovementKind,
+    party_id: str,
+    type_id: str,
+    quantity: int,
+    reference: str | None,
+    on: date,
+) -> None:
+    """A customer count may already have booked the delivery on that day."""
+    docket = clean_text(reference, field="reference", limit=MAX_REFERENCE_LENGTH)
+    row = connection.execute(
+        f"""SELECT m.id, m.reference FROM movements AS m
+            WHERE m.kind = :kind AND m.type_id = :type AND m.quantity = :quantity
+              AND (m.to_party_id = :party OR m.from_party_id = :party)
+              AND (m.reference = :docket OR
+                   (m.occurred_on = :day AND m.reference IN
+                    (SELECT 'count ' || id FROM count_sessions WHERE location_party_id = :party)))
+              AND {live_movement("m")}
+            ORDER BY m.id LIMIT 1""",
+        {
+            "kind": kind.value,
+            "party": party_id,
+            "type": type_id,
+            "quantity": quantity,
+            "docket": docket,
+            "day": on.isoformat(),
+        },
+    ).fetchone()
+    if row:
+        raise RuleViolation(
+            f"{row['reference']} already booked as {row['id']}. "
+            "Use --allow-duplicate for a separate movement.",
+            code="movement.duplicate",
+            movement=str(row["id"]),
+        )
 
 
 def insert(
@@ -286,11 +325,6 @@ def recent(
     return [_movement(row) for row in rows]
 
 
-def from_row(row: sqlite3.Row) -> Movement:
-    """Read one stored movement row into its declaration."""
-    return _movement(row)
-
-
 def _movement(row: sqlite3.Row) -> Movement:
     fields: dict[str, Any] = dict(row)
     return Movement(
@@ -405,7 +439,7 @@ def detail(connection: sqlite3.Connection, movement_id: str) -> dict[str, Any]:
     }
 
 
-def live_movement(alias: str) -> str:
+def live_movement(alias: str, through: str = "NULL") -> str:
     """The SQL that says a movement still stands.
 
     A movement that was reversed is history, and the reversal beside it is the correction: a
@@ -416,5 +450,6 @@ def live_movement(alias: str) -> str:
         f"{alias}.reverses_movement_id IS NULL"
         f" AND {alias}.id NOT IN ("
         f"SELECT r.reverses_movement_id FROM movements AS r"
-        f" WHERE r.reverses_movement_id IS NOT NULL)"
+        f" WHERE r.reverses_movement_id IS NOT NULL"
+        f" AND ({through} IS NULL OR r.occurred_on <= {through}))"
     )

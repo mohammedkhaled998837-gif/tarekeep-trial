@@ -14,8 +14,7 @@ from datetime import date
 
 from tarekeep.clock import parse_iso_date, to_iso_date
 from tarekeep.domain.movement_records import live_movement
-from tarekeep.domain.settlement_queries import cash_held_as_of
-from tarekeep.domain.settlements import COLLECTED
+from tarekeep.domain.settlement_queries import cash_held_as_of, live_collected
 
 NEVER_MOVED = 10_000
 
@@ -53,15 +52,15 @@ def dormant_cash(
         f"""
         SELECT p.id, p.code, p.name, p.phone, p.email,
                (SELECT MAX(s.occurred_on) FROM settlements AS s
-                 WHERE s.party_id = p.id AND s.kind = :collected),
+                 WHERE s.party_id = p.id AND s.occurred_on <= :on AND {live_collected("s", ":on")}),
                (SELECT MAX(m.occurred_on) FROM movements AS m
                  WHERE (m.from_party_id = p.id OR m.to_party_id = p.id)
-                   AND {live_movement("m")})
+                   AND m.occurred_on <= :on AND {live_movement("m", ":on")})
         FROM parties AS p
         WHERE p.active = 1
         ORDER BY p.code
         """,
-        {"collected": COLLECTED},
+        {"on": today.isoformat()},
     ).fetchall()
     out: list[DormantCash] = []
     for row in rows:

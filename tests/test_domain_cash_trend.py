@@ -84,6 +84,7 @@ def test_a_refund_takes_the_cash_back_down(
             actor=supervisor,
             party_reference="ACME",
             kind=settlements.REFUNDED,
+            note="Advance against stock still out",
             amount_cents=2000,
             occurred_on=date(2026, 11, 20),
         )
@@ -169,6 +170,7 @@ def test_a_refund_dated_after_the_collection_goes_through(
             actor=supervisor,
             party_reference="ACME",
             kind=settlements.REFUNDED,
+            note="Advance against stock still out",
             amount_cents=2000,
             occurred_on=date(2026, 11, 6),
         )

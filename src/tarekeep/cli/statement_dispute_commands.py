@@ -112,7 +112,7 @@ def resolve(context: AppContext, dispute_id: str, upheld: bool, rejected: bool, 
         if still:
             lines.append(
                 "the statement still needs replacing: statements supersede "
-                f"{resolved.statement_id} --reason ..."
+                f"{resolved.statement_id} --dispute {resolved.id} --force"
             )
     emit(
         Report(payload={"dispute": resolved.payload()}, lines=tuple(lines)),

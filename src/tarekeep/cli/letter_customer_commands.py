@@ -13,7 +13,7 @@ import sys
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.dates import day_or_today, refuse_backwards
+from tarekeep.cli.dates import day_or_today, period_options, report_period
 from tarekeep.cli.letter_group import letters
 from tarekeep.cli.letter_page import write_page
 from tarekeep.cli.output import Report, emit
@@ -121,8 +121,7 @@ def delivery(context: AppContext, party_reference: str, on_text: str | None, out
 
 @letters.command("labels")
 @click.option("--type", "type_code", required=True, help="Container type the labels are for.")
-@click.option("--since", "since_text", required=True, help="First day a serial was registered.")
-@click.option("--until", "until_text", default=None, help="Last day; today by default.")
+@period_options("First day a serial was registered.")
 @click.option("--out", "out_path", required=True, help="HTML file to write.")
 @click.pass_obj
 def labels(
@@ -133,9 +132,7 @@ def labels(
     out_path: str,
 ) -> None:
     """Write a sheet of labels for the serials registered in the period."""
-    since = parse_iso_date(since_text, field="since")
-    until = day_or_today(context, until_text, field="until")
-    refuse_backwards(since, until)
+    since, until = report_period(context, since_text, until_text)
     body, found = label_sheet(
         context.database.connection, type_code=type_code, since=since, until=until
     )
@@ -157,8 +154,7 @@ def labels(
 
 @letters.command("loss-notice")
 @click.option("--party", "party_reference", required=True, help="Customer the notice is for.")
-@click.option("--since", "since_text", required=True, help="First day of the period.")
-@click.option("--until", "until_text", default=None, help="Last day; today by default.")
+@period_options("First day of the period.")
 @click.option("--out", "out_path", required=True, help="HTML file to write.")
 @click.pass_obj
 def loss_notice_page(
@@ -171,9 +167,7 @@ def loss_notice_page(
     """Write the notice that tells a customer what was written off against them."""
     connection = context.database.connection
     party = require_party(connection, party_reference)
-    since = parse_iso_date(since_text, field="since")
-    until = day_or_today(context, until_text, field="until")
-    refuse_backwards(since, until)
+    since, until = report_period(context, since_text, until_text)
     body, lines = loss_notice(
         connection,
         party_id=party.id,
@@ -447,8 +441,7 @@ def count_result_page(
 
 @letters.command("intake-receipt")
 @click.option("--party", "party_reference", required=True, help="Customer the receipt is for.")
-@click.option("--since", "since_text", required=True, help="First day of the period.")
-@click.option("--until", "until_text", default=None, help="Last day; today by default.")
+@period_options("First day of the period.")
 @click.option("--out", "out_path", required=True, help="HTML file to write.")
 @click.pass_obj
 def intake_receipt_page(
@@ -461,9 +454,7 @@ def intake_receipt_page(
     """Write the receipt for the containers a customer brought back."""
     connection = context.database.connection
     party = require_party(connection, party_reference)
-    since = parse_iso_date(since_text, field="since")
-    until = day_or_today(context, until_text, field="until")
-    refuse_backwards(since, until)
+    since, until = report_period(context, since_text, until_text)
     body, lines = intake_receipt(
         connection,
         party_id=party.id,

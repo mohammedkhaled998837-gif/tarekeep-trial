@@ -14,6 +14,7 @@ from datetime import date
 
 from tarekeep.clock import parse_iso_date, to_iso_date
 from tarekeep.domain.movement_records import live_movement
+from tarekeep.domain.settlement_queries import CASH_BALANCES, live_settlement
 
 NEVER_SEEN = 10_000
 
@@ -49,16 +50,15 @@ _READ = f"""
     SELECT p.code, p.name, p.phone, p.email,
            (SELECT MAX(m.occurred_on) FROM movements AS m
              WHERE (m.from_party_id = p.id OR m.to_party_id = p.id)
-               AND {live_movement("m")}) AS last_moved,
-           (SELECT MAX(s.occurred_on) FROM settlements AS s WHERE s.party_id = p.id) AS last_paid,
+               AND m.occurred_on <= :on AND {live_movement("m", ":on")}) AS last_moved,
+           (SELECT MAX(s.occurred_on) FROM settlements AS s WHERE s.party_id = p.id
+             AND s.occurred_on <= :on AND {live_settlement("s", ":on")}) AS last_paid,
            (SELECT COALESCE(SUM(h.quantity_outstanding), 0) FROM deposit_holdings AS h
              WHERE h.party_id = p.id) AS out_held,
            (SELECT COALESCE(SUM(b.quantity), 0) FROM pool_balances AS b
              WHERE b.party_id = p.id) AS pooled,
-           (SELECT COALESCE(SUM(CASE WHEN s.kind = 'collected' THEN s.amount_cents
-                                     ELSE -s.amount_cents END), 0)
-              FROM settlements AS s WHERE s.party_id = p.id) AS cash
-    FROM parties AS p
+           COALESCE(bal.held, 0) AS cash
+    FROM parties AS p LEFT JOIN ({CASH_BALANCES}) AS bal ON bal.party_id = p.id
     WHERE p.active = 1
     ORDER BY p.code
 """
@@ -108,16 +108,15 @@ def biggest_accounts(
         SELECT p.code, p.name,
                (SELECT COALESCE(SUM(h.quantity_outstanding), 0) FROM deposit_holdings AS h
                  WHERE h.party_id = p.id) AS containers_out,
-               (SELECT COALESCE(SUM(CASE WHEN s.kind = 'collected' THEN s.amount_cents
-                                         ELSE -s.amount_cents END), 0)
-                  FROM settlements AS s WHERE s.party_id = p.id) AS cash
-        FROM parties AS p
+               COALESCE(bal.held, 0) AS cash
+        FROM parties AS p LEFT JOIN ({CASH_BALANCES}) AS bal ON bal.party_id = p.id
         WHERE p.active = 1
           AND (:tag IS NULL OR p.id IN (SELECT party_id FROM party_tags WHERE tag = :tag))
         ORDER BY {order}
         LIMIT :limit
         """,
         {
+            "on": None,
             "limit": max(1, limit),
             "tag": None if tag is None or not tag.strip() else " ".join(tag.split()).lower(),
         },
@@ -148,7 +147,7 @@ def quiet_parties(
     record keyed once and never used does not hide in the customer list.
     """
     sql = _READ
-    parameters: dict[str, object] = {}
+    parameters: dict[str, object] = {"on": today.isoformat()}
     if tag is not None and tag.strip():
         sql = sql.replace(
             "WHERE p.active = 1",

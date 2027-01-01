@@ -10,6 +10,8 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from tarekeep.domain.settlement_queries import CASH_BALANCES
+
 
 @dataclass(frozen=True)
 class CashBalance:
@@ -19,11 +21,12 @@ class CashBalance:
     party_name: str
     collected_cents: int
     refunded_cents: int
+    forfeited_cents: int
 
     @property
     def held_cents(self) -> int:
         """What the depot still holds of the customer's money."""
-        return self.collected_cents - self.refunded_cents
+        return self.collected_cents - self.refunded_cents - self.forfeited_cents
 
     def payload(self) -> dict[str, object]:
         """The row as the JSON surface shows it."""
@@ -32,6 +35,7 @@ class CashBalance:
             "name": self.party_name,
             "collected_cents": self.collected_cents,
             "refunded_cents": self.refunded_cents,
+            "forfeited_cents": self.forfeited_cents,
             "held_cents": self.held_cents,
         }
 
@@ -39,14 +43,12 @@ class CashBalance:
 def deposit_balances(connection: sqlite3.Connection) -> tuple[CashBalance, ...]:
     """Every customer with deposit money on the book, the largest balance first."""
     rows = connection.execute(
-        """
-        SELECT p.code, p.name,
-               COALESCE(SUM(CASE WHEN s.kind = 'collected' THEN s.amount_cents ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN s.kind = 'refunded' THEN s.amount_cents ELSE 0 END), 0)
-        FROM settlements AS s
+        f"""
+        SELECT p.code, p.name, s.collected, s.refunded, s.forfeited
+        FROM ({CASH_BALANCES}) AS s
         JOIN parties AS p ON p.id = s.party_id
-        GROUP BY p.id
-        """
+        """,
+        {"on": None},
     ).fetchall()
     out = [
         CashBalance(
@@ -54,6 +56,7 @@ def deposit_balances(connection: sqlite3.Connection) -> tuple[CashBalance, ...]:
             party_name=str(row[1]),
             collected_cents=int(row[2]),
             refunded_cents=int(row[3]),
+            forfeited_cents=int(row[4]),
         )
         for row in rows
     ]

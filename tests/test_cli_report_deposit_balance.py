@@ -84,6 +84,8 @@ def depot(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Path:
             "--amount",
             "20.00",
             "--refunded",
+            "--note",
+            "Advance against stock still out",
             "--on",
             "2026-12-01",
         )

@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.dates import day_or_today
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.unposted_counts import unposted_counts
 
 
@@ -23,7 +20,7 @@ from tarekeep.domain.unposted_counts import unposted_counts
     help="Only the sessions that have been waiting at least this many days.",
 )
 @click.option("--as-of", "as_of_text", default=None, help="The day to age against; today.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def unposted_count_report(
     context: AppContext,
@@ -50,24 +47,18 @@ def unposted_count_report(
         )
         for session in found
     ]
-    lines = list(table(("SESSION", "WHERE", "STATUS", "OPENED", "DAYS", "LINES", "VARIANCE"), rows))
-    if not rows:
-        lines.append("every count has been posted")
-    else:
-        lines.append("")
-        lines.append(f"{len(found)} session(s) waiting on {on.isoformat()}")
-    payload: dict[str, object] = {
-        "as_of": on.isoformat(),
-        "count": len(found),
-        "variance": sum(session.variance for session in found),
-        "sessions": [session.payload(on) for session in found],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("session", "where", "status", "opened", "days", "lines", "variance"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("SESSION", "WHERE", "STATUS", "OPENED", "DAYS", "LINES", "VARIANCE"),
+        csv_headers=("session", "where", "status", "opened", "days", "lines", "variance"),
+        empty="every count has been posted",
+        closing=(f"{len(found)} session(s) waiting on {on.isoformat()}",),
+        payload={
+            "as_of": on.isoformat(),
+            "count": len(found),
+            "variance": sum(session.variance for session in found),
+            "sessions": [session.payload(on) for session in found],
+        },
+    )

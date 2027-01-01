@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.holding_queries import SERIAL_STATES
 from tarekeep.domain.rate_lookup import list_rates, rate_on
 from tarekeep.spec.enums import ContainerState, MovementKind
 
@@ -48,21 +49,15 @@ def waiting(connection: sqlite3.Connection, *, as_of: date) -> list[QuarantinedC
     measured from the damage rather than from whenever the row was written.
     """
     rows = connection.execute(
-        """
+        f"""
         SELECT c.id AS container_id, c.serial, t.id AS type_id, t.code AS type_code,
                m.occurred_on AS since,
                CAST(julianday(:as_of) - julianday(m.occurred_on) AS INTEGER) AS days_waiting
-        FROM containers AS c
+        FROM ({SERIAL_STATES}) AS c
         JOIN container_types AS t ON t.id = c.type_id
-        JOIN movement_containers AS mc ON mc.container_id = c.id
-        JOIN movements AS m ON m.id = mc.movement_id AND m.kind = :damage
+        JOIN movements AS m ON m.id = c.movement_id AND m.kind = :damage
         WHERE c.state = :state
           AND m.occurred_on <= :as_of
-          AND m.occurred_on = (
-              SELECT MAX(m2.occurred_on) FROM movement_containers AS mc2
-              JOIN movements AS m2 ON m2.id = mc2.movement_id AND m2.kind = :damage
-              WHERE mc2.container_id = c.id
-          )
         ORDER BY m.occurred_on, c.serial
         """,
         {
@@ -110,14 +105,15 @@ def pooled_waiting(connection: sqlite3.Connection, *, as_of: date) -> list[Poole
                    AS quantity
         FROM container_types AS t
         JOIN movements AS m ON m.type_id = t.id
-        WHERE t.tracking = 'pooled'
+        WHERE t.tracking = 'pooled' AND m.occurred_on <= :as_of
           AND m.kind IN ('damage', 'release', 'scrap')
         GROUP BY t.id, t.code
         HAVING COALESCE(SUM(CASE WHEN m.kind = 'damage' THEN m.quantity ELSE 0 END), 0)
              - COALESCE(SUM(CASE WHEN m.kind IN ('release', 'scrap') THEN m.quantity ELSE 0 END), 0)
              > 0
         ORDER BY t.code
-        """
+        """,
+        {"as_of": to_iso_date(as_of)},
     ).fetchall()
     rates = list_rates(connection)
     return [

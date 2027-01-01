@@ -155,7 +155,7 @@ def test_the_rows_can_be_written_to_csv(
     target = tmp_path / "in-transit.csv"
     assert run(depot, "reports", "in-transit", "--out", str(target)) == 0
     body = target.read_text(encoding="utf-8")
-    assert "carrier,name,from_party,serial,type,since,days,value_cents" in body
+    assert "carrier,name,from_party,serial,type,since,days,value" in body
     assert "CAR,Fast Freight,GOOD,KEG0001,KEG,2026-03-05,15,30.00" in body
 
 

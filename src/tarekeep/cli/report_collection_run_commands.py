@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.collection_run import NEVER_PAID, collection_run
 from tarekeep.errors import InputError
 from tarekeep.money import format_cents
@@ -24,7 +21,7 @@ from tarekeep.money import format_cents
     show_default=True,
     help="Only the parties who have not paid for at least this many days.",
 )
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def collection_run_report(context: AppContext, over_days: int, out_path: str | None) -> None:
     """Parties owing deposit, biggest gap first, with when they last paid."""
@@ -46,27 +43,21 @@ def collection_run_report(context: AppContext, over_days: int, out_path: str | N
         )
         for item in found
     ]
-    lines = list(
-        table(("PARTY", "NAME", "OWED", "PAID", "GAP", "LAST PAID", "DAYS", "REACH"), rows)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PARTY", "NAME", "OWED", "PAID", "GAP", "LAST PAID", "DAYS", "REACH"),
+        csv_headers=("party", "name", "owed", "paid", "gap", "last_paid", "days", "reach"),
+        closing=(
+            f"{len(found)} customer(s) to collect from, "
+            f"{format_cents(sum(item.gap_cents for item in found))} in total"
+            if found
+            else "nobody owes deposit today",
+        ),
+        payload={
+            "parties": [item.payload() for item in found],
+            "count": len(found),
+            "gap_cents": sum(item.gap_cents for item in found),
+        },
     )
-    lines.append("")
-    lines.append(
-        f"{len(found)} customer(s) to collect from, "
-        f"{format_cents(sum(item.gap_cents for item in found))} in total"
-        if found
-        else "nobody owes deposit today"
-    )
-    payload: dict[str, object] = {
-        "parties": [item.payload() for item in found],
-        "count": len(found),
-        "gap_cents": sum(item.gap_cents for item in found),
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("party", "name", "owed", "paid", "gap", "last_paid", "days", "reach"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)

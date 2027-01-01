@@ -95,6 +95,8 @@ def activity_report(
     # The money moved with the containers, so the period answers for it too. The
     # per-party totals come from the settlement module, which owns that arithmetic.
     cash = settlements.period_totals(connection, period_start=since, period_end=until)
+    if party_id is not None:
+        cash = [row for row in cash if row[1] == party_id]
     collected = sum(row[2] for row in cash)
     refunded = sum(row[3] for row in cash)
     payload["cash_collected_cents"] = collected

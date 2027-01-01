@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.movement_records import live_movement
 
 WEEK = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -48,14 +49,14 @@ def weekday_load(
 ) -> tuple[DayLoad, ...]:
     """The period's issues and returns per weekday, busiest first."""
     rows = connection.execute(
-        """
+        f"""
         SELECT CAST(strftime('%w', m.occurred_on) AS INTEGER) AS weekday,
                COALESCE(SUM(CASE WHEN m.kind = 'issue' THEN 1 ELSE 0 END), 0),
                COALESCE(SUM(CASE WHEN m.kind = 'issue' THEN m.quantity ELSE 0 END), 0),
                COALESCE(SUM(CASE WHEN m.kind = 'return' THEN 1 ELSE 0 END), 0),
                COALESCE(SUM(CASE WHEN m.kind = 'return' THEN m.quantity ELSE 0 END), 0)
         FROM movements AS m
-        WHERE m.kind IN ('issue', 'return')
+        WHERE m.kind IN ('issue', 'return') AND {live_movement("m", ":until")}
           AND m.occurred_on >= :since AND m.occurred_on <= :until
         GROUP BY weekday
         """,

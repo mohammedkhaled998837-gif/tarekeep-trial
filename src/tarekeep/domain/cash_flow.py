@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
-from tarekeep.domain.settlement_queries import live_collected, live_refunded
+from tarekeep.domain.settlement_queries import live_collected, live_refunded, live_settlement
 
 
 @dataclass(frozen=True)
@@ -50,9 +50,11 @@ def cash_flow(
     rows = connection.execute(
         f"""
         SELECT p.code, p.name,
-               COALESCE(SUM(CASE WHEN {live_collected("s")} THEN s.amount_cents ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN {live_refunded("s")} THEN s.amount_cents ELSE 0 END), 0),
-               COUNT(*)
+               COALESCE(SUM(CASE WHEN {live_collected("s", ":until")}
+                   THEN s.amount_cents ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN {live_refunded("s", ":until")}
+                   THEN s.amount_cents ELSE 0 END), 0),
+               COUNT(CASE WHEN {live_settlement("s", ":until")} THEN 1 END)
         FROM settlements AS s
         JOIN parties AS p ON p.id = s.party_id
         WHERE s.occurred_on >= :since AND s.occurred_on <= :until

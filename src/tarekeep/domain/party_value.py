@@ -14,6 +14,7 @@ from datetime import date
 
 from tarekeep.clock import parse_iso_date, to_iso_date
 from tarekeep.domain.movement_records import live_movement
+from tarekeep.domain.settlement_queries import CASH_BALANCES
 
 
 @dataclass(frozen=True)
@@ -65,17 +66,13 @@ def party_values(
                (SELECT COALESCE(SUM(m.quantity), 0) FROM movements AS m
                  WHERE (m.from_party_id = p.id OR m.to_party_id = p.id)
                    AND {live_movement("m")}) AS containers,
-               (SELECT COALESCE(SUM(CASE WHEN s.kind = 'collected'
-                                         THEN s.amount_cents ELSE 0 END), 0)
-                  FROM settlements AS s WHERE s.party_id = p.id) AS collected,
-               (SELECT COALESCE(SUM(CASE WHEN s.kind = 'refunded'
-                                         THEN s.amount_cents ELSE 0 END), 0)
-                  FROM settlements AS s WHERE s.party_id = p.id) AS refunded,
+               COALESCE(s.collected, 0), COALESCE(s.refunded, 0),
                (SELECT COUNT(*) FROM statements AS st WHERE st.party_id = p.id) AS statements
-        FROM parties AS p
+        FROM parties AS p LEFT JOIN ({CASH_BALANCES}) AS s ON s.party_id = p.id
         WHERE p.active = 1
         ORDER BY p.code
-        """
+        """,
+        {"on": None},
     ).fetchall()
     out: list[PartyValue] = []
     for row in rows:

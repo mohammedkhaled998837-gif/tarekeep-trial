@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.movement_records import live_movement
 from tarekeep.domain.settlement_queries import live_collected, live_refunded
 
 
@@ -67,25 +68,26 @@ def collection_rate(
     that was corrected afterwards did not, so the rate does not credit them with it.
     """
     charged, parties_charged = connection.execute(
-        """
-        SELECT COALESCE(SUM(rate_cents * quantity_issued), 0), COUNT(DISTINCT party_id)
-        FROM deposit_holdings
-        WHERE issued_on >= ? AND issued_on <= ?
+        f"""
+        SELECT COALESCE(SUM(h.rate_cents * h.quantity_issued), 0), COUNT(DISTINCT h.party_id)
+        FROM deposit_holdings AS h JOIN movements AS m ON m.id = h.issue_movement_id
+        WHERE h.acquired_on >= ?1 AND h.acquired_on <= ?2
+          AND m.kind = 'issue' AND {live_movement("m", "?2")}
         """,
         (to_iso_date(since), to_iso_date(until)),
     ).fetchone()
     collected, refunded, parties_paid = connection.execute(
         f"""
         SELECT COALESCE(
-                   SUM(CASE WHEN {live_collected("settlements")}
+                   SUM(CASE WHEN {live_collected("settlements", "?2")}
                        THEN amount_cents ELSE 0 END), 0),
                COALESCE(
-                   SUM(CASE WHEN {live_refunded("settlements")}
+                   SUM(CASE WHEN {live_refunded("settlements", "?2")}
                        THEN amount_cents ELSE 0 END), 0),
-               COUNT(DISTINCT CASE WHEN {live_collected("settlements")}
+               COUNT(DISTINCT CASE WHEN {live_collected("settlements", "?2")}
                                    THEN party_id END)
         FROM settlements
-        WHERE occurred_on >= ? AND occurred_on <= ?
+        WHERE occurred_on >= ?1 AND occurred_on <= ?2
         """,
         (to_iso_date(since), to_iso_date(until)),
     ).fetchone()

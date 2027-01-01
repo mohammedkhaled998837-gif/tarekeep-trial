@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.movement_records import live_movement
 
 OUT_OF_SERVICE = ("loss", "damage", "scrap")
 
@@ -50,12 +51,13 @@ def losses_by_party(
 ) -> tuple[PartyLoss, ...]:
     """Every customer who lost containers in the period, the worst first."""
     rows = connection.execute(
-        """
+        f"""
         SELECT COALESCE(p.code, '-'), COALESCE(p.name, 'the depot'), m.kind,
                COALESCE(SUM(m.quantity), 0), COUNT(*)
         FROM movements AS m
         LEFT JOIN parties AS p ON p.id = m.from_party_id
-        WHERE m.kind IN ('loss', 'damage', 'scrap')
+        WHERE {live_movement("m", ":until")}
+          AND m.kind IN ('loss', 'damage', 'scrap')
           AND m.occurred_on >= :since AND m.occurred_on <= :until
         GROUP BY COALESCE(p.id, '-'), m.kind
         """,

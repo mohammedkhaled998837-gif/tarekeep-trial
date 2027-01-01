@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.settlement_queries import live_settlement
 
 NOT_RECORDED = "not recorded"
 
@@ -55,10 +56,11 @@ def settlements_by_method(
 ) -> tuple[MethodTotal, ...]:
     """Every method used in the period, the most money through it first."""
     rows = connection.execute(
-        """
+        f"""
         SELECT COALESCE(method, :blank), kind, SUM(amount_cents), COUNT(*)
         FROM settlements
         WHERE occurred_on >= :since AND occurred_on <= :until
+          AND {live_settlement("settlements", ":until")}
         GROUP BY COALESCE(method, :blank), kind
         """,
         {

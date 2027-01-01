@@ -136,8 +136,8 @@ def test_reversing_a_collection_puts_the_cash_position_back(
     assert correction.kind == settlements.REFUNDED
     assert correction.reverses_settlement_id == wrong.id
     assert right.amount_cents == 300
-    assert position.collected_cents == 3300
-    assert position.refunded_cents == 3000
+    assert position.collected_cents == 300
+    assert position.refunded_cents == 0
     assert position.held_cents == 300
 
 

@@ -6,6 +6,27 @@ All notable changes to this project are recorded here. The format follows
 
 ## Unreleased
 
+- Losses, count shortages and aged write-offs transfer the original deposit to the
+  depot. Refunds and payouts now deduct that money. Reversing a loss restores
+  the stock and credit on the reversal date.
+- `movements correct-quantity` puts a pooled issue right at its original price and
+  age, including after a period close. Once part of it has come back, only the
+  difference is booked. Late entries affect only the parties involved.
+- Pooled stock that arrived by a transfer can be returned or passed on, and a carrier
+  holding it no longer fails `db verify`. A transfer to a depot is refused.
+- Reports on demand, issue size and frequency, return and damage rates, stock turns,
+  weekday load and price changes count a corrected movement once.
+- Cancelled receipts and payouts no longer inflate collections or refunds.
+  Duplicate receipts and dockets need `--allow-duplicate`, and so does the same amount
+  twice on one day without a receipt number. Advances need a reason.
+- A second signer can cancel an obsolete count. Customer closure lists the steps
+  to clear stock, money and open statements.
+- Calendar dates require `YYYY-MM-DD`. Imports accept UTF-8 CSV files with a
+  byte order mark. Money columns, filtered totals and scheduled prices now
+  match the figures shown on screen.
+- The release check reads the contents of every file, not only its date.
+- Reports share the checks on their dates and the way they print a table and write its CSV.
+
 ## 1.7.1
 
 - `ledger backup` refuses a destination it should never have accepted: the directory has to

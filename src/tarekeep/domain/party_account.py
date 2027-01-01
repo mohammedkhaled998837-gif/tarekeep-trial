@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.domain import settlements, statement_disputes, statement_reads
-from tarekeep.domain.holding_queries import exposure_cents
+from tarekeep.domain.settlement_queries import live_refunded
 from tarekeep.domain.statement_ledger import bucket_for, opening_value, period_lines
 from tarekeep.spec.models import Statement, StatementDispute
 
@@ -142,14 +142,14 @@ def build(
     issued, refunded, forfeited, containers_in, containers_out = _movement_totals(
         connection, party_id=party_id, period_start=period_start, period_end=period_end
     )
-    cash = settlements.position(connection, party_id=party_id)
+    cash = settlements.position(connection, party_id=party_id, on=period_end)
     totals = settlements.period_totals(connection, period_start=period_start, period_end=period_end)
     collected = sum(taken for _, owner, taken, _ in totals if owner == party_id)
     handed_back = sum(given for _, owner, _, given in totals if owner == party_id)
     corrections = settlements.period_corrections(
         connection, period_start=period_start, period_end=period_end
     ).get(party_id, 0)
-    owed_now = exposure_cents(connection, party_id=party_id)
+    owed_now = cash.liability_cents
     return PartyAccount(
         party_id=party_id,
         code=code,
@@ -207,12 +207,13 @@ def _payouts_for(
     back" is one of the arguments: it belongs on the page with the day and the run.
     """
     rows = connection.execute(
-        """
+        f"""
         SELECT r.id AS run_id, r.opened_on AS opened_on, SUM(s.amount_cents) AS paid
         FROM settlements AS s
         JOIN payout_runs AS r ON r.id = s.payout_run_id
         WHERE s.party_id = :party_id
           AND s.occurred_on >= :period_start AND s.occurred_on <= :period_end
+          AND {live_refunded("s", ":period_end")}
         GROUP BY r.id
         ORDER BY r.opened_on, r.id
         """,

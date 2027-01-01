@@ -37,7 +37,6 @@ from tarekeep.spec.models import Actor, Party
 from tarekeep.store.sequences import next_identifier
 
 CODE_PATTERN = re.compile(r"^[A-Z][A-Z0-9-]{1,15}$")
-MAX_CODE_LENGTH = 16
 
 __all__ = [
     "clean_code",

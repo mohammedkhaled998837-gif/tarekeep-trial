@@ -164,5 +164,5 @@ def test_the_quarantine_list_can_be_written_as_csv(
     )
     assert "wrote 2 row(s)" in capsys.readouterr().out
     lines = target.read_text().splitlines()
-    assert lines[0] == "serial,type,since,days_waiting,value_cents"
+    assert lines[0] == "serial,type,since,days_waiting,value"
     assert lines[1] == "C-1,CRATE,2026-01-05,27,5.00"

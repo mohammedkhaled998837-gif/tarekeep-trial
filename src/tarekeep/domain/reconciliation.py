@@ -19,10 +19,8 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
-from tarekeep.domain.holding_queries import exposure_cents, liability_as_of
 from tarekeep.domain.parties import list_parties, require_party
-from tarekeep.domain.settlement_queries import cash_held_as_of
-from tarekeep.domain.settlements import cash_held
+from tarekeep.domain.settlement_queries import CashPosition, positions_as_of
 
 
 @dataclass(frozen=True)
@@ -33,6 +31,7 @@ class ReconciliationRow:
     party_name: str
     held_cents: int
     owed_cents: int
+    forfeited_cents: int = 0
 
     @property
     def difference_cents(self) -> int:
@@ -49,6 +48,10 @@ class Reconciliation:
     """Every party that has cash or stock, and the firm-wide gap."""
 
     rows: tuple[ReconciliationRow, ...]
+
+    @property
+    def forfeited_cents(self) -> int:
+        return sum(row.forfeited_cents for row in self.rows)
 
     @property
     def held_cents(self) -> int:
@@ -99,29 +102,22 @@ def reconcile(
     parties = (
         [require_party(connection, party_reference)]
         if party_reference is not None
-        else list_parties(connection, tag=tag)
+        else list_parties(connection, tag=tag, include_inactive=True)
     )
     rows: list[ReconciliationRow] = []
-    owed_by_party: dict[str, int] = {}
-    if on is not None:
-        for (held_party, _), (_, value) in liability_as_of(connection, on=on).items():
-            owed_by_party[held_party] = owed_by_party.get(held_party, 0) + value
+    positions = positions_as_of(connection, on=on or date.max)
     for party in parties:
-        if on is None:
-            held = cash_held(connection, party_id=party.id)
-            owed = exposure_cents(connection, party_id=party.id)
-        else:
-            # Both halves cut off at the same day, for the reason the month-end reports
-            # read a day: cash collected in December against stock out in November is a
-            # difference nobody can explain.
-            held = cash_held_as_of(connection, on=on, party_id=party.id)
-            owed = owed_by_party.get(party.id, 0)
-        if held == 0 and owed == 0 and party_reference is None:
+        account = positions.get(party.id, CashPosition(party.id, 0, 0, 0))
+        held = account.held_cents
+        owed = account.liability_cents
+        forfeited = account.forfeited_cents
+        if held == 0 and owed == 0 and forfeited == 0 and party_reference is None:
             continue
         row = ReconciliationRow(
             party_code=party.code,
             party_name=party.name,
             held_cents=held,
+            forfeited_cents=forfeited,
             owed_cents=owed,
         )
         if only_differences and row.balanced:

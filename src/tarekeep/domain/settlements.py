@@ -20,10 +20,12 @@ from tarekeep.domain import audit, periods
 from tarekeep.domain.parties import require_active_party
 from tarekeep.domain.permissions import require_capability
 from tarekeep.domain.settlement_queries import (
+    COLLECTED,
+    REFUNDED,
     CashPosition,
     cash_held,
-    cash_held_as_of,
     corrections_in,
+    live_settlement,
     period_corrections,
     period_totals,
     position,
@@ -32,7 +34,7 @@ from tarekeep.domain.settlement_queries import (
 )
 from tarekeep.errors import InputError, RuleViolation
 from tarekeep.identifiers import SETTLEMENT
-from tarekeep.money import require_amount_range
+from tarekeep.money import format_cents, require_amount_range
 from tarekeep.spec.enums import Capability, PartyRole
 from tarekeep.spec.models import Actor, Party, Settlement
 from tarekeep.store.sequences import next_identifier
@@ -54,9 +56,7 @@ __all__ = [
     "settlements",
 ]
 
-COLLECTED = "collected"
 PAYMENT_METHODS = ("cash", "cheque", "transfer", "mobile")
-REFUNDED = "refunded"
 KINDS = (COLLECTED, REFUNDED)
 
 
@@ -68,6 +68,9 @@ def _require_payable(
     kind: str,
     amount_cents: int,
     occurred_on: date,
+    reference: str | None,
+    allow_duplicate: bool,
+    note: str | None,
 ) -> Party:
     """Refuse a settlement the ledger cannot stand behind, and return its party.
 
@@ -102,22 +105,64 @@ def _require_payable(
     periods.require_not_future(
         clock, occurred_on, code="settlement.in_future", subject="settlement"
     )
-    if kind == REFUNDED:
-        # The cash a refund is paid out of is the cash held on the day it went back,
-        # not the cash held now: a refund dated before the collection that paid for it
-        # was never covered, and reading today's balance would let it through on money
-        # that arrived afterwards.
-        held = cash_held_as_of(connection, on=occurred_on, party_id=party.id)
-        if amount_cents > held:
+    if not allow_duplicate:
+        # Without a receipt number, the same amount on the same day is the only sign.
+        existing = connection.execute(
+            f"""SELECT id FROM settlements AS s
+                WHERE party_id = ? AND kind = ? AND amount_cents = ?
+                  AND CASE WHEN ? = '' THEN COALESCE(trim(reference), '') = '' AND occurred_on = ?
+                           ELSE trim(reference) = ? END
+                  AND {live_settlement("s")} ORDER BY id LIMIT 1""",
+            (
+                party.id,
+                kind,
+                amount_cents,
+                reference or "",
+                to_iso_date(occurred_on),
+                reference or "",
+            ),
+        ).fetchone()
+        if existing:
+            what = f"receipt {reference}" if reference else f"{format_cents(amount_cents)} {kind}"
             raise RuleViolation(
-                f"{party.code} has {held} cent(s) of deposit held, so {amount_cents} "
-                "cannot be handed back",
-                code="settlement.refund_exceeds_held",
-                party=party.code,
-                held_cents=held,
-                requested_cents=amount_cents,
+                f"{what} already recorded as {existing[0]} for {party.code}. "
+                "Use --allow-duplicate for another payment.",
+                code="settlement.duplicate",
+                settlement=str(existing[0]),
             )
+    if kind == REFUNDED:
+        _check_refund(connection, party=party, on=occurred_on, amount=amount_cents, note=note)
     return party
+
+
+def _check_refund(
+    connection: sqlite3.Connection, *, party: Party, on: date, amount: int, note: str | None
+) -> None:
+    # A backdated payment must be covered both then and after any later payouts.
+    dated = position(connection, party_id=party.id, on=on)
+    current = position(connection, party_id=party.id)
+    held = min(dated.held_cents, current.held_cents)
+    refundable = max(0, min(dated.difference_cents, current.difference_cents))
+    if amount > held:
+        raise RuleViolation(
+            f"{party.code} has {held} cent(s) of deposit held, so {amount} cannot be handed back. "
+            f"Check parties settlements {party.code} and reports refunds --party {party.code}.",
+            code="settlement.refund_exceeds_held",
+            party=party.code,
+            held_cents=held,
+            requested_cents=amount,
+            refundable_cents=refundable,
+        )
+    if amount > refundable and not (note and note.strip()):
+        raise RuleViolation(
+            f"{party.code} has {refundable} cent(s) refundable. "
+            "Use --note to record why more is being returned.",
+            code="settlement.refund_exceeds_refundable",
+            party=party.code,
+            refundable_cents=refundable,
+            held_cents=held,
+            requested_cents=amount,
+        )
 
 
 def record(
@@ -133,6 +178,7 @@ def record(
     note: str | None = None,
     method: str | None = None,
     payout_run_id: str | None = None,
+    allow_duplicate: bool = False,
 ) -> Settlement:
     """Write down one movement of deposit money."""
     require_capability(actor, Capability.RECORD_MOVEMENT)
@@ -142,10 +188,14 @@ def record(
             code="settlement.method_unknown",
             method=method,
         )
+    reference = (reference or "").strip() or None
     party = _require_payable(
         connection,
         clock,
         party_reference=party_reference,
+        reference=reference,
+        allow_duplicate=allow_duplicate,
+        note=note,
         kind=kind,
         amount_cents=amount_cents,
         occurred_on=occurred_on,
@@ -308,7 +358,15 @@ def reverse(
         code="settlement.reversal_before_original",
         subject="settlement correction",
     )
-    periods.require_open(connection, when)
+    try:
+        periods.require_open(connection, when)
+    except RuleViolation as exc:
+        raise RuleViolation(
+            f"{exc}. To correct it today use parties reverse-settlement {settlement_id} "
+            f'--on {clock.now().date()} --reason "receipt correction"',
+            code=exc.code,
+            **exc.details,
+        ) from exc
     periods.require_not_future(clock, when, code="settlement.in_future", subject="settlement")
     return _write_reversal(
         connection, clock, actor=actor, original=original, when=when, reason=reason

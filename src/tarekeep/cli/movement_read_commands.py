@@ -7,10 +7,10 @@ import sys
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.movement_commands import movement_group
 from tarekeep.cli.movement_view import party_label
-from tarekeep.cli.output import Report, emit, table
+from tarekeep.cli.output import Report, emit
+from tarekeep.cli.report_output import finish_report
 from tarekeep.clock import parse_iso_date
 from tarekeep.domain import movement_records
 from tarekeep.domain.actors import require_actor
@@ -143,21 +143,14 @@ def list_command(
         )
         for movement in found
     ]
-    payload: dict[str, object] = {
-        "movements": [movement.payload() for movement in found],
-        "count": len(found),
-    }
-    lines = list(table(("ID", "DATE", "KIND", "QTY", "TYPE", "FROM", "TO"), rows))
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("id", "date", "kind", "quantity", "type", "from", "to"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(
-        Report(payload=payload, lines=tuple(lines)),
-        as_json=context.as_json,
-        out=sys.stdout,
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("ID", "DATE", "KIND", "QTY", "TYPE", "FROM", "TO"),
+        csv_headers=("id", "date", "kind", "quantity", "type", "from", "to"),
+        payload={
+            "movements": [movement.payload() for movement in found],
+            "count": len(found),
+        },
     )

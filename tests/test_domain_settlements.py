@@ -77,6 +77,7 @@ def _settle(
             party_reference="ACME",
             kind=kind,
             amount_cents=cents,
+            note="Advance against stock still out" if kind == settlements.REFUNDED else None,
             occurred_on=on,
         )
 

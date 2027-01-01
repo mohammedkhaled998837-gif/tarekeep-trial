@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.movement_records import live_movement
+from tarekeep.domain.settlement_queries import live_refunded
 
 
 @dataclass(frozen=True)
@@ -50,14 +52,15 @@ def refund_gaps(
 ) -> tuple[RefundGap, ...]:
     """Every refund in the period, the longest wait after a return first."""
     rows = connection.execute(
-        """
+        f"""
         SELECT s.id, p.code, s.occurred_on, s.amount_cents,
                (SELECT MAX(m.occurred_on) FROM movements AS m
                 WHERE m.kind = 'return' AND m.from_party_id = s.party_id
+                   AND {live_movement("m", ":until")}
                   AND m.occurred_on <= s.occurred_on)
         FROM settlements AS s
         JOIN parties AS p ON p.id = s.party_id
-        WHERE s.kind = 'refunded'
+        WHERE {live_refunded("s", ":until")}
           AND s.occurred_on >= :since AND s.occurred_on <= :until
         ORDER BY s.occurred_on DESC, s.id DESC
         """,

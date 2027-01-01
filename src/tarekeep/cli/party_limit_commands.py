@@ -7,9 +7,9 @@ import sys
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.output import Report, emit, table
+from tarekeep.cli.output import Report, emit
 from tarekeep.cli.party_commands import parties
+from tarekeep.cli.report_output import finish_report
 from tarekeep.clock import parse_iso_date
 from tarekeep.domain.parties import require_party, set_deposit_limit
 from tarekeep.domain.party_limits import limit_history
@@ -30,26 +30,26 @@ def limits(context: AppContext, reference: str, out_path: str | None) -> None:
         (on.isoformat(), "-" if limit is None else format_cents(limit), note or "-")
         for on, limit, note in history
     ]
-    lines = list(table(("FROM", "CAP", "WHY"), rows))
-    if not rows:
-        lines.append(f"{party.code} has never had a deposit cap")
-    payload: dict[str, object] = {
-        "party": party.code,
-        "limits": [
-            {
-                "effective_from": on.isoformat(),
-                "limit_cents": limit,
-                "limit": "-" if limit is None else format_cents(limit),
-                "note": note,
-            }
-            for on, limit, note in history
-        ],
-    }
-    if out_path is not None:
-        target = write_csv(out_path, headers=("from", "cap", "why"), rows=rows)
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("FROM", "CAP", "WHY"),
+        csv_headers=("from", "cap", "why"),
+        empty=f"{party.code} has never had a deposit cap",
+        payload={
+            "party": party.code,
+            "limits": [
+                {
+                    "effective_from": on.isoformat(),
+                    "limit_cents": limit,
+                    "limit": "-" if limit is None else format_cents(limit),
+                    "note": note,
+                }
+                for on, limit, note in history
+            ],
+        },
+    )
 
 
 @parties.command("limit")

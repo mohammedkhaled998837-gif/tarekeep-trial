@@ -44,11 +44,11 @@ def turn_times(connection: sqlite3.Connection, *, since: date, until: date) -> l
     """Average and worst turnaround per type, for what came back in the period."""
     rows = connection.execute(
         """
-        SELECT t.code, t.name, h.issued_on, h.closed_on, h.quantity_outstanding
+        SELECT t.code, t.name, h.issued_on,
+               CASE WHEN h.closed_on <= :until THEN h.closed_on END
         FROM deposit_holdings AS h
         JOIN container_types AS t ON t.id = h.type_id
-        WHERE (h.closed_on IS NOT NULL AND h.closed_on >= :since AND h.closed_on <= :until)
-           OR h.quantity_outstanding > 0
+        WHERE h.acquired_on <= :until AND (h.closed_on IS NULL OR h.closed_on >= :since)
         """,
         {"since": to_iso_date(since), "until": to_iso_date(until)},
     ).fetchall()
@@ -62,7 +62,7 @@ def turn_times(connection: sqlite3.Connection, *, since: date, until: date) -> l
         if row[3] is not None:
             closed = parse_iso_date(str(row[3])[:10], field="closed_on")
             returned.setdefault(code, []).append((closed - issued).days)
-        elif int(row[4]) > 0:
+        else:
             still_out.setdefault(code, []).append((until - issued).days)
     out: list[TurnTime] = []
     for code in sorted(set(returned) | set(still_out)):

@@ -19,7 +19,20 @@ def depot_fixture(cli_depot: Path) -> Path:
 def test_the_period_report_adds_up(depot: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert run(depot, "parties", "settle", "ACME", "--amount", "50.00", "--collected") == 0
     capsys.readouterr()
-    assert run(depot, "parties", "settle", "ACME", "--amount", "20.00", "--refunded") == 0
+    assert (
+        run(
+            depot,
+            "parties",
+            "settle",
+            "ACME",
+            "--amount",
+            "20.00",
+            "--refunded",
+            "--note",
+            "Advance on stock",
+        )
+        == 0
+    )
     capsys.readouterr()
     assert run(depot, "reports", "settlements", "--from", "2026-12-01", "--to", "2026-12-31") == 0
     output = capsys.readouterr().out
@@ -43,8 +56,8 @@ def test_the_period_report_says_how_much_of_the_movement_was_a_correction(
     )
     payload = json.loads(capsys.readouterr().out)
     assert payload["corrections_cents"] == 5000
-    assert payload["collected_cents"] == 5000
-    assert payload["refunded_cents"] == 5000
+    assert payload["collected_cents"] == 0
+    assert payload["refunded_cents"] == 0
     assert payload["parties"][0]["corrections_cents"] == 5000
 
 

@@ -38,6 +38,7 @@ def deposit_summary_report(
         f"collected  {format_cents(reading.collected_cents)}",
         f"refunded   {format_cents(reading.refunded_cents)}",
         f"moved      {format_cents(reading.net_moved_cents)}",
+        f"forfeited  {format_cents(reading.forfeited_cents)}",
         f"held       {format_cents(reading.held_cents)}",
         f"owed       {format_cents(reading.owed_cents)}",
         f"gap        {format_cents(reading.gap_cents)}",

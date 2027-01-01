@@ -7,17 +7,12 @@ and how much of it is ready to go back.
 
 from __future__ import annotations
 
-import sys
-from datetime import timedelta
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.dates import day_or_today, refuse_backwards
-from tarekeep.cli.output import Report, emit, table
+from tarekeep.cli.dates import day_or_today, trailing_period
 from tarekeep.cli.report_commands import reports
-from tarekeep.clock import parse_iso_date
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.cash_trend import cash_trend
 from tarekeep.domain.parties import list_parties, require_party
 from tarekeep.domain.payables import payables as aged_refunds
@@ -32,7 +27,7 @@ from tarekeep.money import format_cents, parse_cents
 )
 @click.option("--party", "party_reference", default=None, help="Only one party.")
 @click.option("--as-of", "as_of_text", default=None, help="The last day to read; today by default.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def cash(
     context: AppContext,
@@ -60,14 +55,7 @@ def cash(
         )
         for point in reading.points
     ]
-    lines = list(table(("MONTH END", "CASH HELD", "DEPOSIT OWED", "GAP"), rows))
-    if not rows:
-        lines.append("nothing to read")
     latest = reading.last
-    if latest is not None:
-        lines.append(
-            f"{format_cents(latest.difference_cents)} unexplained on {latest.on.isoformat()}"
-        )
     payload = {
         "as_of": on.isoformat(),
         "months": months,
@@ -85,15 +73,18 @@ def cash(
             for point in reading.points
         ],
     }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("month_end", "cash_held", "deposit_owed", "gap"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("MONTH END", "CASH HELD", "DEPOSIT OWED", "GAP"),
+        csv_headers=("month_end", "cash_held", "deposit_owed", "gap"),
+        empty="nothing to read",
+        footer=(f"{format_cents(latest.difference_cents)} unexplained on {latest.on.isoformat()}",)
+        if latest is not None
+        else (),
+        payload=payload,
+    )
 
 
 def _contact(party: object) -> str:
@@ -113,7 +104,7 @@ def _contact(party: object) -> str:
 @click.option("--until", "until_text", default=None, help="Last day to read; today by default.")
 @click.option("--party", "party_reference", default=None, help="Only one party.")
 @click.option("--tag", "tag", default=None, help="Only the customers carrying this label.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def takings(
     context: AppContext,
@@ -125,13 +116,7 @@ def takings(
 ) -> None:
     """Deposit money in and out over a stretch of days, split by how it moved."""
     connection = context.database.connection
-    until = day_or_today(context, until_text, field="until")
-    since = (
-        until - timedelta(days=7)
-        if since_text is None
-        else parse_iso_date(since_text, field="since")
-    )
-    refuse_backwards(since, until)
+    since, until = trailing_period(context, since_text, until_text, days=7)
     only_party = None if party_reference is None else require_party(connection, party_reference)
     reading = takings_by_method(
         connection,
@@ -150,14 +135,6 @@ def takings(
         )
         for entry in reading.rows
     ]
-    lines = list(table(("METHOD", "COLLECTED", "REFUNDED", "NET", "RECEIPTS"), rows))
-    if not rows:
-        lines.append(f"no deposit money moved between {since.isoformat()} and {until.isoformat()}")
-    else:
-        lines.append("")
-        lines.append(
-            f"{format_cents(reading.net_cents)} net over {since.isoformat()}..{until.isoformat()}"
-        )
     payload = {
         "since": since.isoformat(),
         "until": until.isoformat(),
@@ -174,15 +151,18 @@ def takings(
             for entry in reading.rows
         ],
     }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("method", "collected", "refunded", "net", "receipts"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("METHOD", "COLLECTED", "REFUNDED", "NET", "RECEIPTS"),
+        csv_headers=("method", "collected", "refunded", "net", "receipts"),
+        empty=f"no deposit money moved between {since.isoformat()} and {until.isoformat()}",
+        closing=(
+            f"{format_cents(reading.net_cents)} net over {since.isoformat()}..{until.isoformat()}",
+        ),
+        payload=payload,
+    )
 
 
 @reports.command("refunds")
@@ -209,7 +189,7 @@ def takings(
     is_flag=True,
     help="Only the parties with no phone and no email on file.",
 )
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def refunds(
     context: AppContext,
@@ -233,13 +213,14 @@ def refunds(
         party_id=None if only_party is None else only_party.id,
         tag=tag,
     )
-    parties = {party.code: party for party in list_parties(connection)}
+    parties = {party.code: party for party in list_parties(connection, include_inactive=True)}
     waiting = [
         line
         for line in payout.lines
         if (over_days is None or (line.age_days(on) or 0) >= over_days)
         and (not unreachable or not _contact(parties.get(line.party_code)).strip("- "))
     ]
+    total = sum(line.refundable_cents for line in waiting)
     rows = [
         (
             line.party_code,
@@ -250,14 +231,10 @@ def refunds(
         )
         for line in waiting
     ]
-    lines = list(table(("CODE", "REFUNDABLE", "OLDEST PAYMENT", "DAYS", "CONTACT"), rows))
-    if not rows:
-        lines.append("nothing to hand back")
-    lines.append(f"{format_cents(payout.total_cents)} refundable on {on.isoformat()}")
     payload = {
         "as_of": on.isoformat(),
-        "total_cents": payout.total_cents,
-        "total": format_cents(payout.total_cents),
+        "total_cents": total,
+        "total": format_cents(total),
         "over_days": over_days,
         "rows": [
             {
@@ -271,15 +248,16 @@ def refunds(
             for line in waiting
         ],
     }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("code", "refundable", "oldest_payment", "days", "contact"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("CODE", "REFUNDABLE", "OLDEST PAYMENT", "DAYS", "CONTACT"),
+        csv_headers=("code", "refundable", "oldest_payment", "days", "contact"),
+        empty="nothing to hand back",
+        footer=(f"{format_cents(total)} refundable on {on.isoformat()}",),
+        payload=payload,
+    )
 
 
 @reports.command("payables")
@@ -299,7 +277,7 @@ def refunds(
     help="Only the parties with no phone and no email on file.",
 )
 @click.option("--tag", "tag", default=None, help="Only the customers carrying this label.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def payables(
     context: AppContext,
@@ -322,7 +300,7 @@ def payables(
         party_id=None if only_party is None else only_party.id,
         tag=tag,
     )
-    reachable = {party.code: party for party in list_parties(connection)}
+    reachable = {party.code: party for party in list_parties(connection, include_inactive=True)}
     if unreachable:
         kept = tuple(
             line for line in aged.lines if not _contact(reachable.get(line.party_code)).strip("- ")
@@ -338,9 +316,7 @@ def payables(
         )
         for line in aged.lines
     ]
-    lines = list(table(("CODE", "REFUNDABLE", "OLDEST PAYMENT", "DAYS", "BUCKET"), rows))
-    if not rows:
-        lines.append("nothing to hand back")
+    lines = []
     for label, total in aged.buckets.items():
         if total:
             lines.append(f"{label:<8} {format_cents(total)}")
@@ -371,12 +347,13 @@ def payables(
             for line in aged.lines
         ],
     }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("code", "refundable", "oldest_payment", "days", "bucket"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("CODE", "REFUNDABLE", "OLDEST PAYMENT", "DAYS", "BUCKET"),
+        csv_headers=("code", "refundable", "oldest_payment", "days", "bucket"),
+        empty="nothing to hand back",
+        footer=lines,
+        payload=payload,
+    )

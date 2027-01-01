@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.type_utilisation import utilisation
 from tarekeep.errors import InputError
 
@@ -24,7 +21,7 @@ FULL_SHARE = 100
     default=None,
     help="Only the types working less than this share of their containers.",
 )
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def utilisation_report(
     context: AppContext, under_percent: int | None, out_path: str | None
@@ -51,29 +48,26 @@ def utilisation_report(
         )
         for item in found
     ]
-    lines = list(table(("TYPE", "NAME", "OUT", "ON SITE", "REPAIR", "TOTAL", "WORKING"), rows))
-    lines.append("")
     if found:
         working = sum(item.out_with_parties for item in found)
         total = sum(item.total for item in found)
-        lines.append(
+        summary = (
             f"{working} of {total} container(s) out working, "
             f"{FULL_SHARE * working / total:.0f}% of the pool"
             if total
             else "nothing in the pool"
         )
     else:
-        lines.append("every type is working its share")
-    payload: dict[str, object] = {
-        "types": [item.payload() for item in found],
-        "count": len(found),
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("type", "name", "out", "on_site", "repair", "total", "share_out"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+        summary = "every type is working its share"
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("TYPE", "NAME", "OUT", "ON SITE", "REPAIR", "TOTAL", "WORKING"),
+        csv_headers=("type", "name", "out", "on_site", "repair", "total", "share_out"),
+        closing=(summary,),
+        payload={
+            "types": [item.payload() for item in found],
+            "count": len(found),
+        },
+    )

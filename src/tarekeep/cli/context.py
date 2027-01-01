@@ -7,6 +7,9 @@ then required by every command that writes.
 
 from __future__ import annotations
 
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -66,6 +69,13 @@ class AppContext:
                 "this command writes, so it needs --actor", code="input.actor_required"
             )
         return actor
+
+    @contextmanager
+    def signed_transaction(self) -> Iterator[tuple[sqlite3.Connection, Actor]]:
+        """Resolve the signer before opening the transaction for a change."""
+        signer = self.signed_in()
+        with self.database.transaction() as connection:
+            yield connection, signer
 
     def close(self) -> None:
         """Close the database if it was opened."""

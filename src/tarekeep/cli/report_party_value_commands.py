@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.party_value import party_values
 from tarekeep.errors import InputError
 from tarekeep.money import format_cents
@@ -25,7 +22,7 @@ from tarekeep.money import format_cents
     show_default=True,
     help="Skip customers with fewer movements than this.",
 )
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def party_value(context: AppContext, limit: int, min_movements: int, out_path: str | None) -> None:
     """Each customer's whole record: containers handled, deposit taken, statements issued."""
@@ -48,31 +45,23 @@ def party_value(context: AppContext, limit: int, min_movements: int, out_path: s
         )
         for item in found
     ]
-    lines = list(
-        table(
-            ("PARTY", "NAME", "SINCE", "MOVES", "CONTAINERS", "IN", "BACK", "STATEMENTS"),
-            rows,
-        )
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PARTY", "NAME", "SINCE", "MOVES", "CONTAINERS", "IN", "BACK", "STATEMENTS"),
+        csv_headers=("party", "name", "since", "moves", "containers", "in", "back", "statements"),
+        closing=(
+            f"{len(found)} customer(s), "
+            f"{sum(item.containers_handled for item in found)} container(s) "
+            f"handled and {format_cents(sum(item.net_cents for item in found))} of deposit kept"
+            if found
+            else "no customer has moved anything yet",
+        ),
+        payload={
+            "parties": [item.payload() for item in found],
+            "count": len(found),
+            "containers_handled": sum(item.containers_handled for item in found),
+            "net_cents": sum(item.net_cents for item in found),
+        },
     )
-    lines.append("")
-    lines.append(
-        f"{len(found)} customer(s), {sum(item.containers_handled for item in found)} container(s) "
-        f"handled and {format_cents(sum(item.net_cents for item in found))} of deposit kept"
-        if found
-        else "no customer has moved anything yet"
-    )
-    payload: dict[str, object] = {
-        "parties": [item.payload() for item in found],
-        "count": len(found),
-        "containers_handled": sum(item.containers_handled for item in found),
-        "net_cents": sum(item.net_cents for item in found),
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("party", "name", "since", "moves", "containers", "in", "back", "statements"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)

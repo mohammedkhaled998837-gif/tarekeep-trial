@@ -90,6 +90,7 @@ def intake_command(
 
 
 @movement_group.command("issue")
+@click.option("--allow-duplicate", is_flag=True, help="A separate movement on the same docket.")
 @with_movement_options
 @click.option("--party", "party_reference", required=True, help="Party taking the containers.")
 @click.option(
@@ -115,6 +116,7 @@ def issue_command(
     on_text: str | None,
     reference: str | None,
     note: str | None,
+    allow_duplicate: bool,
     reservation_reference: str | None,
     over_cap: str | None,
 ) -> None:
@@ -123,6 +125,7 @@ def issue_command(
     record_movement(
         context,
         movements.issue,
+        allow_duplicate=allow_duplicate,
         type_reference=type_reference,
         party_reference=party_reference,
         occurred_on=day_or_today(context, on_text),
@@ -136,6 +139,7 @@ def issue_command(
 
 
 @movement_group.command("return")
+@click.option("--allow-duplicate", is_flag=True, help="A separate movement on the same docket.")
 @with_movement_options
 @click.option("--party", "party_reference", required=True, help="Party giving the containers back.")
 @click.pass_obj
@@ -149,12 +153,14 @@ def return_command(
     on_text: str | None,
     reference: str | None,
     note: str | None,
+    allow_duplicate: bool,
 ) -> None:
     """Take containers back and release the deposit they carried."""
 
     record_movement(
         context,
         movements.give_back,
+        allow_duplicate=allow_duplicate,
         type_reference=type_reference,
         party_reference=party_reference,
         occurred_on=day_or_today(context, on_text),
@@ -213,13 +219,13 @@ def transfer_command(
     "--on",
     "on_text",
     default=None,
-    help="Date for the reversal; the original's date by default, never earlier.",
+    help="Defaults to the original day, or today for a loss in a closed period.",
 )
 @click.pass_obj
 def reverse_command(
     context: AppContext, movement_id: str, reason: str, on_text: str | None
 ) -> None:
-    """Record the opposite of a wrongly entered issue or return."""
+    """Record the opposite of a wrongly entered issue, return, transfer or loss."""
     signer = context.signed_in()
     with context.database.transaction() as connection:
         reversal = movement_reversal.reverse(
@@ -231,3 +237,23 @@ def reverse_command(
             on=None if on_text is None else parse_iso_date(on_text, field="on"),
         )
     show_movement(context, reversal)
+
+
+@movement_group.command("correct-quantity")
+@click.argument("movement_id")
+@click.option("--quantity", required=True, type=click.IntRange(min=1), help="Correct total issued.")
+@click.option("--reason", required=True, help="Why the original quantity was wrong.")
+@click.option("--on", "on_text", help="Posting day. Defaults to the issue day or today if closed.")
+@click.pass_obj
+def correct_quantity(
+    context: AppContext, movement_id: str, quantity: int, reason: str, on_text: str | None
+) -> None:
+    """Put the quantity of a pooled issue right, at its original deposit and age."""
+    record_movement(
+        context,
+        movement_reversal.correct_quantity,
+        movement_id=movement_id,
+        quantity=quantity,
+        reason=reason,
+        on=None if on_text is None else parse_iso_date(on_text, field="on"),
+    )

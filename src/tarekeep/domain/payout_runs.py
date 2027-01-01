@@ -161,14 +161,14 @@ def runs(
         """
         SELECT r.id AS id, r.opened_on AS opened_on, r.note AS note,
                COUNT(s.id) AS parties,
-               COALESCE(SUM(s.amount_cents), 0) AS total_cents,
-               EXISTS (
-                   SELECT 1 FROM audit_events AS e
-                   WHERE e.entity_type = 'payout_run' AND e.entity_id = r.id
-                     AND e.action = 'payout.reversed'
-               ) AS reversed
+               CASE WHEN COUNT(s.id) = COUNT(c.id) THEN COALESCE(SUM(s.amount_cents), 0)
+                    ELSE SUM(CASE WHEN c.id IS NULL THEN s.amount_cents ELSE 0 END)
+               END AS total_cents,
+               COUNT(s.id) > 0 AND COUNT(c.id) = COUNT(s.id) AS reversed
         FROM payout_runs AS r
         LEFT JOIN settlements AS s ON s.payout_run_id = r.id
+        LEFT JOIN settlements AS c ON c.reverses_settlement_id = s.id
+          AND (:until IS NULL OR c.occurred_on <= :until)
         WHERE (:since IS NULL OR r.opened_on >= :since)
           AND (:until IS NULL OR r.opened_on <= :until)
         GROUP BY r.id

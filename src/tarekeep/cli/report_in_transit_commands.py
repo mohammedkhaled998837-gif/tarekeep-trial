@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.dates import day_or_today
-from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.in_transit import carrier_totals, in_transit
 from tarekeep.domain.parties import require_party
 from tarekeep.money import format_cents
@@ -20,7 +17,7 @@ from tarekeep.money import format_cents
 @click.option("--as-of", "as_of_text", default=None, help="Day to read; today by default.")
 @click.option("--carrier", "carrier_reference", default=None, help="Only one carrier.")
 @click.option("--from", "from_reference", default=None, help="Only stock that came from one party.")
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def in_transit_report(
     context: AppContext,
@@ -50,40 +47,34 @@ def in_transit_report(
         )
         for item in found
     ]
-    lines = list(
-        table(("CARRIER", "NAME", "FROM", "SERIAL", "TYPE", "SINCE", "DAYS", "VALUE"), rows)
+    lines = []
+    for code, name, count, value in carrier_totals(found):
+        lines.append(f"{code} ({name}): {count} container(s), {format_cents(value)}")
+    lines.append(
+        f"{len(found)} container(s) on the road, "
+        f"{format_cents(sum(item.value_cents for item in found))} of deposit"
     )
-    if not rows:
-        lines.append(f"nothing was with a carrier on {as_of.isoformat()}")
-    else:
-        lines.append("")
-        for code, name, count, value in carrier_totals(found):
-            lines.append(f"{code} ({name}): {count} container(s), {format_cents(value)}")
-        lines.append(
-            f"{len(found)} container(s) on the road, "
-            f"{format_cents(sum(item.value_cents for item in found))} of deposit"
-        )
-    payload: dict[str, object] = {
-        "as_of": as_of.isoformat(),
-        "containers": len(found),
-        "value_cents": sum(item.value_cents for item in found),
-        "rows": [item.payload() for item in found],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=(
-                "carrier",
-                "name",
-                "from_party",
-                "serial",
-                "type",
-                "since",
-                "days",
-                "value_cents",
-            ),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("CARRIER", "NAME", "FROM", "SERIAL", "TYPE", "SINCE", "DAYS", "VALUE"),
+        csv_headers=(
+            "carrier",
+            "name",
+            "from_party",
+            "serial",
+            "type",
+            "since",
+            "days",
+            "value",
+        ),
+        empty=f"nothing was with a carrier on {as_of.isoformat()}",
+        closing=lines,
+        payload={
+            "as_of": as_of.isoformat(),
+            "containers": len(found),
+            "value_cents": sum(item.value_cents for item in found),
+            "rows": [item.payload() for item in found],
+        },
+    )

@@ -15,6 +15,7 @@ from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.dates import day_or_today
 from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.report_commands import reports
+from tarekeep.cli.report_output import finish_report
 from tarekeep.domain import (
     overview,
 )
@@ -94,12 +95,14 @@ def pool(context: AppContext, out_path: str | None) -> None:
             )
         )
     payload["pooled"] = pooled
-    lines = list(table(("POSITION", "COUNT"), rows))
-    if out_path is not None:
-        target = write_csv(out_path, headers=("position", "count"), rows=rows)
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("POSITION", "COUNT"),
+        csv_headers=("position", "count"),
+        payload=payload,
+    )
 
 
 @reports.command("reconciliation")
@@ -157,6 +160,7 @@ def reconciliation_command(
             row.party_code,
             row.party_name,
             format_cents(row.held_cents),
+            format_cents(row.forfeited_cents),
             format_cents(row.owed_cents),
             format_cents(row.difference_cents),
         )
@@ -165,6 +169,7 @@ def reconciliation_command(
     payload = {
         "as_of": None if on is None else on.isoformat(),
         "held_cents": found.held_cents,
+        "forfeited_cents": found.forfeited_cents,
         "owed_cents": found.owed_cents,
         "difference_cents": found.difference_cents,
         "balanced": found.balanced,
@@ -174,21 +179,23 @@ def reconciliation_command(
                 "code": row.party_code,
                 "name": row.party_name,
                 "held_cents": row.held_cents,
+                "forfeited_cents": row.forfeited_cents,
                 "owed_cents": row.owed_cents,
                 "difference_cents": row.difference_cents,
             }
             for row in found.rows
         ],
     }
-    lines = list(table(("CODE", "NAME", "HELD", "OWED", "DIFFERENCE"), rows))
+    lines = list(table(("CODE", "NAME", "HELD", "FORFEITED", "OWED", "DIFFERENCE"), rows))
     lines.append(
         f"total held {format_cents(found.held_cents)}, owed {format_cents(found.owed_cents)}, "
         f"difference {format_cents(found.difference_cents)}"
     )
+    lines.append(f"forfeited {format_cents(found.forfeited_cents)}")
     if out_path is not None:
         target = write_csv(
             out_path,
-            headers=("code", "name", "held", "owed", "difference"),
+            headers=("code", "name", "held", "forfeited", "owed", "difference"),
             rows=rows,
         )
         payload["written"] = str(target)

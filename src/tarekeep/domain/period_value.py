@@ -73,20 +73,20 @@ def period_values(connection: sqlite3.Connection, *, limit: int = 24) -> list[Pe
         movements, quantity = connection.execute(
             f"""
             SELECT COUNT(*), COALESCE(SUM(quantity), 0) FROM movements
-            WHERE occurred_on >= ? AND occurred_on <= ? AND {live_movement("movements")}
+            WHERE occurred_on >= ?1 AND occurred_on <= ?2 AND {live_movement("movements", "?2")}
             """,
             (to_iso_date(start), to_iso_date(end)),
         ).fetchone()
         collected, refunded = connection.execute(
             f"""
             SELECT COALESCE(
-                       SUM(CASE WHEN {live_collected("settlements")}
+                       SUM(CASE WHEN {live_collected("settlements", "?2")}
                            THEN amount_cents ELSE 0 END), 0),
                    COALESCE(
-                       SUM(CASE WHEN {live_refunded("settlements")}
+                       SUM(CASE WHEN {live_refunded("settlements", "?2")}
                            THEN amount_cents ELSE 0 END), 0)
             FROM settlements
-            WHERE occurred_on >= ? AND occurred_on <= ?
+            WHERE occurred_on >= ?1 AND occurred_on <= ?2
             """,
             (to_iso_date(start), to_iso_date(end)),
         ).fetchone()

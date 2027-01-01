@@ -2,23 +2,18 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.dates import day_or_today, refuse_backwards
-from tarekeep.cli.output import Report, emit, table
+from tarekeep.cli.dates import period_options, report_period
 from tarekeep.cli.report_commands import reports
-from tarekeep.clock import parse_iso_date
+from tarekeep.cli.report_output import csv_option, finish_report
 from tarekeep.domain.receipt_gaps import receipt_gaps
 from tarekeep.money import format_cents, parse_cents
 
 
 @reports.command("receipt-gaps")
-@click.option("--since", "since_text", required=True, help="First day of the period.")
-@click.option("--until", "until_text", default=None, help="Last day; today by default.")
+@period_options("First day of the period.")
 @click.option(
     "--min",
     "min_text",
@@ -26,7 +21,7 @@ from tarekeep.money import format_cents, parse_cents
     show_default=True,
     help="Only the settlements of at least this much.",
 )
-@click.option("--out", "out_path", default=None, help="Write the rows to this CSV file.")
+@csv_option
 @click.pass_obj
 def receipt_gap_report(
     context: AppContext,
@@ -36,9 +31,7 @@ def receipt_gap_report(
     out_path: str | None,
 ) -> None:
     """Deposit money written down in the period with no receipt to check it against."""
-    since = parse_iso_date(since_text, field="since")
-    until = day_or_today(context, until_text, field="until")
-    refuse_backwards(since, until)
+    since, until = report_period(context, since_text, until_text)
     floor = parse_cents(min_text, field="min")
     reading = receipt_gaps(context.database.connection, since=since, until=until)
     kept = tuple(gap for gap in reading.gaps if gap.amount_cents >= floor)
@@ -54,34 +47,28 @@ def receipt_gap_report(
         )
         for gap in kept
     ]
-    lines = list(table(("PARTY", "NAME", "KIND", "AMOUNT", "DAY", "DAYS", "NOTE"), rows))
-    if not rows:
-        lines.append(
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("PARTY", "NAME", "KIND", "AMOUNT", "DAY", "DAYS", "NOTE"),
+        csv_headers=("party", "name", "kind", "amount", "day", "days", "note"),
+        empty=(
             f"every one of the {reading.total_count} settlement(s) between "
             f"{since.isoformat()} and {until.isoformat()} carries a receipt"
-        )
-    else:
-        lines.append("")
-        lines.append(
+        ),
+        closing=(
             f"{len(kept)} of {reading.total_count} settlement(s) unreferenced, "
             f"{format_cents(sum(gap.amount_cents for gap in kept))} of "
-            f"{format_cents(reading.total_cents)}"
-        )
-    payload: dict[str, object] = {
-        "since": since.isoformat(),
-        "until": until.isoformat(),
-        "settlements": reading.total_count,
-        "settled_cents": reading.total_cents,
-        "gap_count": len(kept),
-        "gap_cents": sum(gap.amount_cents for gap in kept),
-        "gaps": [gap.payload(until) for gap in kept],
-    }
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("party", "name", "kind", "amount", "day", "days", "note"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+            f"{format_cents(reading.total_cents)}",
+        ),
+        payload={
+            "since": since.isoformat(),
+            "until": until.isoformat(),
+            "settlements": reading.total_count,
+            "settled_cents": reading.total_cents,
+            "gap_count": len(kept),
+            "gap_cents": sum(gap.amount_cents for gap in kept),
+            "gaps": [gap.payload(until) for gap in kept],
+        },
+    )

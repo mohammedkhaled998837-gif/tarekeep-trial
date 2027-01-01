@@ -12,7 +12,6 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
-from tarekeep.clock import to_iso_date
 from tarekeep.domain.holding_queries import outstanding_as_of
 from tarekeep.domain.letter_render import (
     detail_list,
@@ -21,6 +20,7 @@ from tarekeep.domain.letter_render import (
     paragraph,
     rows_table,
 )
+from tarekeep.domain.settlement_queries import cash_held_as_of
 from tarekeep.money import format_cents
 
 
@@ -91,17 +91,7 @@ def balance_note(
         BalanceLine(type_code=code, quantity=bucket[0], value_cents=bucket[1])
         for code, bucket in sorted(held.items())
     )
-    cash = int(
-        connection.execute(
-            """
-            SELECT COALESCE(SUM(CASE WHEN kind = 'collected'
-                                     THEN amount_cents ELSE -amount_cents END), 0)
-            FROM settlements
-            WHERE party_id = :party AND occurred_on <= :on
-            """,
-            {"party": party_id, "on": to_iso_date(on)},
-        ).fetchone()[0]
-    )
+    cash = cash_held_as_of(connection, on=on, party_id=party_id)
     facts = BalanceFacts(owed_cents=sum(item.value_cents for item in lines), cash_cents=cash)
     standing = facts.standing_cents
     if standing > 0:
@@ -123,7 +113,7 @@ def balance_note(
         ),
         paragraph(
             "The deposit is what the stock still out with you carries at the rate it was charged. "
-            "The cash is what you have paid us less what we have handed back."
+            "The cash is what you have paid us less refunds and forfeitures."
         ),
     ]
     if lines:

@@ -18,7 +18,7 @@ def read_csv(path: str) -> tuple[list[dict[str, str]], list[str]]:
     source = Path(path)
     if not source.exists():
         raise InputError("there is no file at that path", code="import.missing_file", path=path)
-    with source.open(newline="", encoding="utf-8") as handle:
+    with source.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
         headers = list(reader.fieldnames or [])
         rows = [

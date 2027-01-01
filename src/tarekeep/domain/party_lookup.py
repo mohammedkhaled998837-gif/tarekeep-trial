@@ -47,7 +47,7 @@ def require_active_party(connection: sqlite3.Connection, reference: str) -> Part
     party = require_party(connection, reference)
     if not party.active:
         raise RuleViolation(
-            f"party {party.code} is not active",
+            f"party {party.code} is not active. Use parties activate {party.code} to resume.",
             code="party.inactive",
             party=party.code,
         )

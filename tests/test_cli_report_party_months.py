@@ -153,7 +153,7 @@ def test_the_rows_can_be_written_to_csv(
         == 0
     )
     body = target.read_text(encoding="utf-8")
-    assert "month,party,name,issues,containers,charged_cents" in body
+    assert "month,party,name,issues,containers,charged" in body
     assert "2026-12,GOOD,Good Bakery" in body
 
 
@@ -209,7 +209,7 @@ def test_the_money_that_came_in_is_beside_the_money_charged(
         )
         == 0
     )
-    assert "collected_cents,unpaid_cents" in target.read_text(encoding="utf-8")
+    assert "collected,unpaid" in target.read_text(encoding="utf-8")
     assert "biggest tab: GOOD (Good Bakery) owes 40.00" in capsys.readouterr().out
 
 

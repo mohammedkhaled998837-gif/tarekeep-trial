@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.movement_records import live_movement
 
 
 @dataclass(frozen=True)
@@ -38,12 +39,12 @@ def type_demand(
 ) -> tuple[DemandPoint, ...]:
     """Issues per type per month, the newest month first."""
     rows = connection.execute(
-        """
+        f"""
         SELECT substr(m.occurred_on, 1, 7) AS month, t.code, COUNT(*),
                COALESCE(SUM(m.quantity), 0)
         FROM movements AS m
         JOIN container_types AS t ON t.id = m.type_id
-        WHERE m.kind = 'issue'
+        WHERE m.kind = 'issue' AND {live_movement("m", ":until")}
           AND m.occurred_on >= :since AND m.occurred_on <= :until
         GROUP BY month, t.id
         ORDER BY month DESC, t.code

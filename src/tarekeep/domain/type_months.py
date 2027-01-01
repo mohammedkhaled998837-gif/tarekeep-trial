@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.movement_records import live_movement
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,7 @@ def type_months(
     new one, and a count variance corrects a balance rather than selling anything.
     """
     rows = connection.execute(
-        """
+        f"""
         WITH charged AS (
             SELECT m.id AS movement_id,
                    substr(m.occurred_on, 1, 7) AS month,
@@ -63,7 +64,7 @@ def type_months(
                        WHERE h.issue_movement_id = m.id
                    ), 0) AS value_cents
             FROM movements AS m
-            WHERE m.kind = 'issue'
+            WHERE m.kind = 'issue' AND {live_movement("m", ":until")}
               AND m.to_party_id IS NOT NULL
               AND m.occurred_on >= :since
               AND m.occurred_on <= :until

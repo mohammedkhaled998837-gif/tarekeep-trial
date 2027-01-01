@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import sys
-from datetime import date
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
-from tarekeep.cli.output import Report, emit, table, yes_no
-from tarekeep.clock import parse_iso_date
+from tarekeep.cli.dates import day_or_today
+from tarekeep.cli.output import table, yes_no
+from tarekeep.cli.report_output import emit_lines, finish_report
 from tarekeep.domain.container_types import (
     change_rate,
     create_type,
@@ -51,7 +48,7 @@ def add(
     """Register a container type with its opening deposit."""
     signer = context.signed_in()
     deposit_cents = parse_cents(deposit_text, field="deposit")
-    effective_from = _effective_date(context, from_text)
+    effective_from = day_or_today(context, from_text, field="effective date")
     with context.database.transaction() as connection:
         container_type = create_type(
             connection,
@@ -67,11 +64,7 @@ def add(
         f"{container_type.id}  {container_type.code}  {container_type.name}"
         f"  deposit {format_cents(deposit_cents)} from {effective_from.isoformat()}",
     )
-    emit(
-        Report(payload={"type": container_type.payload()}, lines=lines),
-        as_json=context.as_json,
-        out=sys.stdout,
-    )
+    emit_lines(context, {"type": container_type.payload()}, lines)
 
 
 @types.command("list")
@@ -81,25 +74,35 @@ def list_command(context: AppContext, include_inactive: bool) -> None:
     """List container types by code."""
     found = list_types(context.database.connection, include_inactive=include_inactive)
     rows = []
+    details = []
+    today = context.clock.now().date()
     for container_type in found:
         history = rates_for(context.database.connection, container_type.id)
-        current = format_cents(history[-1].deposit_cents) if history else "-"
+        active = next((r for r in reversed(history) if r.effective_from <= today), None)
+        coming = next((r for r in history if r.effective_from > today), None)
+        details.append(
+            {
+                **container_type.payload(),
+                "deposit_cents": active.deposit_cents if active else None,
+                "next_rate": coming.payload() if coming else None,
+            }
+        )
         rows.append(
             (
                 container_type.code,
                 container_type.name,
                 container_type.tracking.value,
-                current,
+                format_cents(active.deposit_cents) if active else "-",
+                f"{format_cents(coming.deposit_cents)} from {coming.effective_from}"
+                if coming
+                else "-",
                 yes_no(container_type.active),
             )
         )
-    emit(
-        Report(
-            payload={"types": [item.payload() for item in found], "count": len(found)},
-            lines=tuple(table(("CODE", "NAME", "TRACKING", "DEPOSIT", "ACTIVE"), rows)),
-        ),
-        as_json=context.as_json,
-        out=sys.stdout,
+    emit_lines(
+        context,
+        payload={"types": details, "count": len(found)},
+        lines=table(("CODE", "NAME", "TRACKING", "DEPOSIT", "NEXT", "ACTIVE"), rows),
     )
 
 
@@ -117,11 +120,7 @@ def show(context: AppContext, reference: str) -> None:
         f"active     {yes_no(container_type.active)}",
         f"note       {container_type.note or '-'}",
     )
-    emit(
-        Report(payload={"type": container_type.payload()}, lines=lines),
-        as_json=context.as_json,
-        out=sys.stdout,
-    )
+    emit_lines(context, {"type": container_type.payload()}, lines)
 
 
 @types.command("note")
@@ -130,18 +129,14 @@ def show(context: AppContext, reference: str) -> None:
 @click.pass_obj
 def note(context: AppContext, reference: str, note: str) -> None:
     """Write the note on a type, or clear it with an empty value."""
-    signer = context.signed_in()
-    with context.database.transaction() as connection:
+    with context.signed_transaction() as (connection, signer):
         container_type = set_type_note(
             connection, context.clock, actor=signer, reference=reference, note=note
         )
-    emit(
-        Report(
-            payload={"type": container_type.payload()},
-            lines=(f"{container_type.code}  {container_type.note or '(no note)'}",),
-        ),
-        as_json=context.as_json,
-        out=sys.stdout,
+    emit_lines(
+        context,
+        payload={"type": container_type.payload()},
+        lines=(f"{container_type.code}  {container_type.note or '(no note)'}",),
     )
 
 
@@ -161,7 +156,7 @@ def rate(
     """Announce a new deposit rate from a date."""
     signer = context.signed_in()
     deposit_cents = parse_cents(deposit_text, field="deposit")
-    effective_from = _effective_date(context, from_text)
+    effective_from = day_or_today(context, from_text, field="effective date")
     with context.database.transaction() as connection:
         recorded = change_rate(
             connection,
@@ -176,11 +171,7 @@ def rate(
         f"{recorded.id}  deposit {format_cents(recorded.deposit_cents)}"
         f" from {recorded.effective_from.isoformat()}",
     )
-    emit(
-        Report(payload={"rate": recorded.payload()}, lines=lines),
-        as_json=context.as_json,
-        out=sys.stdout,
-    )
+    emit_lines(context, {"rate": recorded.payload()}, lines)
 
 
 @types.command("rates")
@@ -199,16 +190,17 @@ def rates(context: AppContext, reference: str, out_path: str | None) -> None:
         )
         for item in history
     ]
-    payload: dict[str, object] = {
-        "type": container_type.payload(),
-        "rates": [item.payload() for item in history],
-    }
-    lines = list(table(("EFFECTIVE FROM", "DEPOSIT", "WHY"), rows))
-    if out_path is not None:
-        target = write_csv(out_path, headers=("effective_from", "deposit", "why"), rows=rows)
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("EFFECTIVE FROM", "DEPOSIT", "WHY"),
+        csv_headers=("effective_from", "deposit", "why"),
+        payload={
+            "type": container_type.payload(),
+            "rates": [item.payload() for item in history],
+        },
+    )
 
 
 @types.command("rename")
@@ -217,18 +209,14 @@ def rates(context: AppContext, reference: str, out_path: str | None) -> None:
 @click.pass_obj
 def rename(context: AppContext, reference: str, name: str) -> None:
     """Change a type's display name."""
-    signer = context.signed_in()
-    with context.database.transaction() as connection:
+    with context.signed_transaction() as (connection, signer):
         container_type = rename_type(
             connection, context.clock, actor=signer, reference=reference, name=name
         )
-    emit(
-        Report(
-            payload={"type": container_type.payload()},
-            lines=(f"{container_type.code}  {container_type.name}",),
-        ),
-        as_json=context.as_json,
-        out=sys.stdout,
+    emit_lines(
+        context,
+        payload={"type": container_type.payload()},
+        lines=(f"{container_type.code}  {container_type.name}",),
     )
 
 
@@ -249,24 +237,9 @@ def restore(context: AppContext, reference: str) -> None:
 
 
 def _switch(context: AppContext, reference: str, *, active: bool) -> None:
-    signer = context.signed_in()
-    with context.database.transaction() as connection:
+    with context.signed_transaction() as (connection, signer):
         container_type = retire_type(
             connection, context.clock, actor=signer, reference=reference, active=active
         )
     state = "in service" if container_type.active else "retired"
-    emit(
-        Report(
-            payload={"type": container_type.payload()},
-            lines=(f"{container_type.code}  {state}",),
-        ),
-        as_json=context.as_json,
-        out=sys.stdout,
-    )
-
-
-def _effective_date(context: AppContext, text: str | None) -> date:
-    """The date a rate starts: what the operator typed, else today."""
-    if text is None:
-        return context.clock.now().date()
-    return parse_iso_date(text, field="effective date")
+    emit_lines(context, {"type": container_type.payload()}, (f"{container_type.code}  {state}",))

@@ -65,7 +65,7 @@ def unposted_counts(connection: sqlite3.Connection) -> tuple[UnpostedCount, ...]
         LEFT JOIN parties AS p ON p.id = c.location_party_id
         JOIN actors AS a ON a.id = c.opened_by
         LEFT JOIN count_lines AS l ON l.session_id = c.id
-        WHERE c.posted_at IS NULL
+        WHERE c.status IN ('open', 'closed') AND c.posted_at IS NULL
         GROUP BY c.id
         ORDER BY c.opened_at, c.id
         """,

@@ -17,11 +17,14 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from tarekeep.clock import Clock, to_iso_date, to_timestamp
-from tarekeep.domain import movement_records, periods, settings
-from tarekeep.domain.holdings import consume
+from tarekeep.domain import periods, settings
+from tarekeep.domain.container_types import require_type
+from tarekeep.domain.holding_queries import outstanding_as_of
+from tarekeep.domain.movement_writeoffs import write_off
 from tarekeep.domain.permissions import require_capability
+from tarekeep.errors import RuleViolation
 from tarekeep.identifiers import AGED_RUN
-from tarekeep.spec.enums import Capability, MovementKind
+from tarekeep.spec.enums import Capability, Tracking
 from tarekeep.spec.models import Actor
 from tarekeep.store.sequences import next_identifier
 
@@ -75,32 +78,28 @@ def run(
     periods.require_not_future(clock, as_of, code="aged_loss.in_future", subject="write-off")
     threshold_days = settings.aged_loss_days(connection)
     cutoff = as_of - timedelta(days=threshold_days)
-    aged = _aged_holdings(connection, cutoff=cutoff)
+    aged = (
+        _preview(connection, cutoff=cutoff, on=as_of)
+        if dry_run
+        else _aged_holdings(connection, cutoff=cutoff, on=as_of)
+    )
     quantity = sum(lot.quantity for lot in aged)
     value_cents = sum(lot.value_cents for lot in aged)
     movements: list[str] = []
     if not dry_run:
         for lot in aged:
-            movement = movement_records.insert(
+            serials = _aged_serials(connection, lot)
+            movement = write_off(
                 connection,
                 clock,
                 actor=actor,
-                kind=MovementKind.LOSS,
-                type_id=lot.type_id,
-                quantity=lot.quantity,
-                from_party_id=lot.party_id,
-                to_party_id=None,
+                type_reference=lot.type_id,
+                party_reference=lot.party_id,
                 occurred_on=as_of,
+                quantity=None if serials else lot.quantity,
+                serials=serials,
                 reference=f"aged {threshold_days} days",
-                note=None,
-            )
-            consume(
-                connection,
-                party_id=lot.party_id,
-                type_id=lot.type_id,
-                quantity=lot.quantity,
-                movement_id=movement.id,
-                on=as_of,
+                allow_duplicate=True,  # The run only writes off remaining lots.
             )
             movements.append(movement.id)
     run_id = next_identifier(connection, AGED_RUN)
@@ -135,18 +134,31 @@ def run(
     )
 
 
-def _aged_holdings(connection: sqlite3.Connection, *, cutoff: date) -> list[AgedLot]:
+def _preview(connection: sqlite3.Connection, *, cutoff: date, on: date) -> list[AgedLot]:
+    """Rebuild the historical exposure even if the stock came back later."""
+    totals: dict[tuple[str, str], AgedLot] = {}
+    for lot in outstanding_as_of(connection, on=on):
+        if lot.issued_on <= cutoff:
+            key = (lot.party_id, lot.type_id)
+            old = totals.get(key, AgedLot(*key, 0, 0))
+            totals[key] = AgedLot(
+                *key, old.quantity + lot.quantity_outstanding, old.value_cents + lot.value_cents()
+            )
+    return list(totals.values())
+
+
+def _aged_holdings(connection: sqlite3.Connection, *, cutoff: date, on: date) -> list[AgedLot]:
     """Outstanding lots issued on or before the cutoff, grouped per party and type."""
     rows = connection.execute(
         """
         SELECT party_id, type_id, SUM(quantity_outstanding) AS quantity,
                SUM(quantity_outstanding * rate_cents) AS value_cents
         FROM deposit_holdings
-        WHERE quantity_outstanding > 0 AND issued_on <= :cutoff
+        WHERE quantity_outstanding > 0 AND issued_on <= :cutoff AND acquired_on <= :on
         GROUP BY party_id, type_id
         ORDER BY party_id, type_id
         """,
-        {"cutoff": to_iso_date(cutoff)},
+        {"cutoff": to_iso_date(cutoff), "on": to_iso_date(on)},
     ).fetchall()
     return [
         AgedLot(
@@ -157,3 +169,21 @@ def _aged_holdings(connection: sqlite3.Connection, *, cutoff: date) -> list[Aged
         )
         for row in rows
     ]
+
+
+def _aged_serials(connection: sqlite3.Connection, lot: AgedLot) -> tuple[str, ...]:
+    """Use the oldest units still in custody. A serial must leave custody exactly once."""
+    if require_type(connection, lot.type_id).tracking is Tracking.POOLED:
+        return ()
+    rows = connection.execute(
+        """SELECT c.serial FROM containers AS c
+           JOIN movement_containers AS mc ON mc.container_id = c.id
+           JOIN movements AS m ON m.id = mc.movement_id
+           WHERE c.type_id = ? AND c.holder_party_id = ? AND c.state IN ('issued','in_transit')
+             AND m.to_party_id = c.holder_party_id
+           GROUP BY c.id ORDER BY MAX(m.occurred_on), c.id LIMIT ?""",
+        (lot.type_id, lot.party_id, lot.quantity),
+    ).fetchall()
+    if len(rows) != lot.quantity:
+        raise RuleViolation("check serial custody before writing off", code="aged_loss.custody")
+    return tuple(str(row[0]) for row in rows)

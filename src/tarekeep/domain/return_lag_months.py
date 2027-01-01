@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.movement_records import live_movement
 
 
 @dataclass(frozen=True)
@@ -41,7 +42,7 @@ def return_lag_months(
 ) -> tuple[ReturnLagMonth, ...]:
     """Returns by the month they landed, newest first, with the wait each lot carried."""
     rows = connection.execute(
-        """
+        f"""
         SELECT substr(m.occurred_on, 1, 7) AS month,
                COUNT(DISTINCT m.id) AS returns,
                COALESCE(SUM(hc.quantity), 0) AS quantity,
@@ -51,7 +52,7 @@ def return_lag_months(
         FROM movements AS m
         JOIN holding_consumptions AS hc ON hc.movement_id = m.id
         JOIN deposit_holdings AS h ON h.id = hc.holding_id
-        WHERE m.kind = 'return'
+        WHERE m.kind = 'return' AND {live_movement("m", ":until")}
           AND m.occurred_on >= :since
           AND m.occurred_on <= :until
         GROUP BY month

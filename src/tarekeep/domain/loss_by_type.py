@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.movement_records import live_movement
 
 OUT_OF_SERVICE = ("loss", "damage", "scrap")
 
@@ -48,11 +49,12 @@ def losses_by_type(
 ) -> tuple[TypeLoss, ...]:
     """Every type that lost containers in the period, the worst first."""
     rows = connection.execute(
-        """
+        f"""
         SELECT t.code, t.name, m.kind, COALESCE(SUM(m.quantity), 0)
         FROM movements AS m
         JOIN container_types AS t ON t.id = m.type_id
-        WHERE m.kind IN ('loss', 'damage', 'scrap')
+        WHERE {live_movement("m", ":until")}
+          AND m.kind IN ('loss', 'damage', 'scrap')
           AND m.occurred_on >= :since AND m.occurred_on <= :until
         GROUP BY t.id, m.kind
         """,

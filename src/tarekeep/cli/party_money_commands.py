@@ -30,7 +30,10 @@ from tarekeep.money import format_cents, parse_cents
 @click.option("--refunded", "refunded", is_flag=True, help="Deposit handed back to the party.")
 @click.option("--on", "on_text", default=None, help="The day the money moved.")
 @click.option("--reference", "docket", default=None, help="Receipt or transfer number.")
-@click.option("--note", default=None, help="Free note.")
+@click.option(
+    "--note", "--reason", default=None, help="Reason required above the refundable amount."
+)
+@click.option("--allow-duplicate", is_flag=True, help="Another payment on the same receipt.")
 @click.option(
     "--method",
     "method",
@@ -46,6 +49,7 @@ def settle(
     refunded: bool,
     on_text: str | None,
     docket: str | None,
+    allow_duplicate: bool,
     note: str | None,
     method: str | None,
 ) -> None:
@@ -67,6 +71,7 @@ def settle(
             amount_cents=amount_cents,
             occurred_on=day_or_today(context, on_text),
             reference=docket,
+            allow_duplicate=allow_duplicate,
             note=note,
             method=method,
         )
@@ -119,7 +124,11 @@ def account(
         period_start=period_start,
         period_end=period_end,
     )
-    owed = exposure_cents(connection, party_id=party.id)
+    owed = (
+        page.closing_value_cents
+        if period_end < context.clock.now().date()
+        else exposure_cents(connection, party_id=party.id)
+    )
     agrees = party_account.closing_matches_the_lots(page, owed, today=context.clock.now().date())
     lines = [
         f"{party.code}  {page.period_start.isoformat()} to {page.period_end.isoformat()}",
@@ -133,7 +142,7 @@ def account(
         f"cash in    {format_cents(page.cash_collected_cents)}",
         f"cash out   {format_cents(page.cash_refunded_cents)}",
         f"corrected  {format_cents(page.corrections_cents)}",
-        f"held now   {format_cents(page.held_cents)} against {format_cents(owed)} owed",
+        f"held       {format_cents(page.held_cents)} against {format_cents(owed)} owed",
         f"refundable {format_cents(page.refundable_cents)}",
         f"paid out   {format_cents(sum(paid for _, _, paid in page.payouts))}"
         f" in {len(page.payouts)} run(s)",
@@ -248,7 +257,7 @@ def settlements_command(
         )
         for item in found
     ]
-    position = settlements.position(connection, party_id=party.id)
+    position = settlements.position(connection, party_id=party.id, on=end)
     lines = list(table(("ID", "KIND", "AMOUNT", "ON", "METHOD", "REFERENCE", "CORRECTS"), rows))
     if not rows:
         lines.append(
@@ -259,6 +268,7 @@ def settlements_command(
     lines.append("")
     lines.append(f"held       {format_cents(position.held_cents)}")
     lines.append(f"owed back  {format_cents(position.liability_cents)}")
+    lines.append(f"forfeited  {format_cents(position.forfeited_cents)}")
     lines.append(f"difference {format_cents(position.difference_cents)}")
     emit(
         Report(

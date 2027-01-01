@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import sys
-
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.output import Report, emit, table, yes_no
+from tarekeep.cli.output import table, yes_no
+from tarekeep.cli.report_output import emit_lines
 from tarekeep.domain.actors import (
     create_actor,
     list_actors,
@@ -37,13 +36,10 @@ def add(context: AppContext, name: str, role: str) -> None:
         created = create_actor(
             connection, context.clock, name=name, role=parsed_role, created_by=signer
         )
-    emit(
-        Report(
-            payload={"actor": created.payload()},
-            lines=(f"{created.id}  {created.name}  ({created.role.value})",),
-        ),
-        as_json=context.as_json,
-        out=sys.stdout,
+    emit_lines(
+        context,
+        payload={"actor": created.payload()},
+        lines=(f"{created.id}  {created.name}  ({created.role.value})",),
     )
 
 
@@ -54,13 +50,10 @@ def list_command(context: AppContext, include_inactive: bool) -> None:
     """List actors."""
     found = list_actors(context.database.connection, include_inactive=include_inactive)
     rows = [(actor.id, actor.name, actor.role.value, yes_no(actor.active)) for actor in found]
-    emit(
-        Report(
-            payload={"actors": [actor.payload() for actor in found], "count": len(found)},
-            lines=tuple(table(("ID", "NAME", "ROLE", "ACTIVE"), rows)),
-        ),
-        as_json=context.as_json,
-        out=sys.stdout,
+    emit_lines(
+        context,
+        payload={"actors": [actor.payload() for actor in found], "count": len(found)},
+        lines=table(("ID", "NAME", "ROLE", "ACTIVE"), rows),
     )
 
 
@@ -76,11 +69,7 @@ def show(context: AppContext, reference: str) -> None:
         f"role     {actor.role.value}",
         f"active   {yes_no(actor.active)}",
     )
-    emit(
-        Report(payload={"actor": actor.payload()}, lines=lines),
-        as_json=context.as_json,
-        out=sys.stdout,
-    )
+    emit_lines(context, {"actor": actor.payload()}, lines)
 
 
 @actors.command("rename")
@@ -89,16 +78,11 @@ def show(context: AppContext, reference: str) -> None:
 @click.pass_obj
 def rename(context: AppContext, reference: str, name: str) -> None:
     """Rename an actor; the id and its signature history stay."""
-    signer = context.signed_in()
-    with context.database.transaction() as connection:
+    with context.signed_transaction() as (connection, signer):
         renamed = rename_actor(
             connection, context.clock, actor=signer, reference=reference, name=name
         )
-    emit(
-        Report(payload={"actor": renamed.payload()}, lines=(f"{renamed.id}  {renamed.name}",)),
-        as_json=context.as_json,
-        out=sys.stdout,
-    )
+    emit_lines(context, {"actor": renamed.payload()}, (f"{renamed.id}  {renamed.name}",))
 
 
 @actors.command("activate")
@@ -118,17 +102,9 @@ def deactivate(context: AppContext, reference: str) -> None:
 
 
 def _switch(context: AppContext, reference: str, *, active: bool) -> None:
-    signer = context.signed_in()
-    with context.database.transaction() as connection:
+    with context.signed_transaction() as (connection, signer):
         updated = set_active(
             connection, context.clock, actor=signer, reference=reference, active=active
         )
     state = "active" if updated.active else "inactive"
-    emit(
-        Report(
-            payload={"actor": updated.payload()},
-            lines=(f"{updated.id}  {updated.name}  {state}",),
-        ),
-        as_json=context.as_json,
-        out=sys.stdout,
-    )
+    emit_lines(context, {"actor": updated.payload()}, (f"{updated.id}  {updated.name}  {state}",))

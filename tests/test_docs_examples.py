@@ -76,7 +76,11 @@ def test_the_documented_ledger_is_created_and_holds_the_example(tmp_path: Path) 
     assert ledger.exists()
     database = Database.open(ledger, FixedClock(from_timestamp(AT)))
     try:
-        assert database.connection.execute("SELECT count(*) FROM movements").fetchone()[0] == 1
+        assert database.connection.execute("SELECT count(*) FROM movements").fetchone()[0] == 5
+        payment = database.connection.execute(
+            "SELECT amount_cents FROM settlements WHERE payout_run_id IS NOT NULL"
+        ).fetchone()
+        assert payment[0] == 18000
     finally:
         database.close()
 

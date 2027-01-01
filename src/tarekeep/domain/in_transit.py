@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.holding_queries import SERIAL_STATES
 from tarekeep.domain.rate_lookup import list_rates, rate_on
 from tarekeep.spec.enums import ContainerState
 
@@ -61,26 +62,19 @@ def in_transit(
     deposit, and "whose crates are on that van" is the question the yard asks first.
     """
     rows = connection.execute(
-        """
+        f"""
         SELECT c.serial, t.code, t.id, p.code, p.name, m.occurred_on,
                COALESCE(source.code, '-') AS from_code
-        FROM containers AS c
+        FROM ({SERIAL_STATES}) AS c
         JOIN container_types AS t ON t.id = c.type_id
         JOIN parties AS p ON p.id = c.holder_party_id
-        JOIN movement_containers AS mc ON mc.container_id = c.id
-        JOIN movements AS m ON m.id = mc.movement_id
+        JOIN movements AS m ON m.id = c.movement_id
         LEFT JOIN parties AS source ON source.id = m.from_party_id
         WHERE c.state = :state
           AND m.kind = 'transfer'
           AND m.occurred_on <= :as_of
           AND (:carrier_id IS NULL OR c.holder_party_id = :carrier_id)
           AND (:from_party_id IS NULL OR m.from_party_id = :from_party_id)
-          AND m.occurred_on = (
-              SELECT MAX(m2.occurred_on)
-              FROM movement_containers AS mc2
-              JOIN movements AS m2 ON m2.id = mc2.movement_id
-              WHERE mc2.container_id = c.id AND m2.kind = 'transfer'
-          )
         ORDER BY m.occurred_on, c.serial
         """,
         {

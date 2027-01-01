@@ -7,8 +7,8 @@ import sys
 import click
 
 from tarekeep.cli.context import AppContext
-from tarekeep.cli.csv_output import write_csv
 from tarekeep.cli.output import Report, emit, table
+from tarekeep.cli.report_output import finish_report
 from tarekeep.clock import parse_iso_date
 from tarekeep.domain import period_review, periods
 from tarekeep.money import format_cents
@@ -75,16 +75,14 @@ def list_command(context: AppContext, include_open: bool, out_path: str | None) 
         )
         for period in found
     ]
-    lines = list(table(("ID", "FROM", "TO", "STATE", "NOTE"), rows))
-    if out_path is not None:
-        target = write_csv(
-            out_path,
-            headers=("id", "from", "to", "state", "note"),
-            rows=rows,
-        )
-        payload["written"] = str(target)
-        lines.append(f"wrote {len(rows)} row(s) to {target}")
-    emit(Report(payload=payload, lines=tuple(lines)), as_json=context.as_json, out=sys.stdout)
+    finish_report(
+        context,
+        rows=rows,
+        out_path=out_path,
+        headers=("ID", "FROM", "TO", "STATE", "NOTE"),
+        csv_headers=("id", "from", "to", "state", "note"),
+        payload=payload,
+    )
 
 
 @periods_group.command("review")

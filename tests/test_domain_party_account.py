@@ -200,8 +200,8 @@ def test_the_page_counts_the_cash_the_corrections_and_the_statements(
 
     account = page(depot, "ACME", NOVEMBER, date(2026, 11, 30))
 
-    assert account.cash_collected_cents == 6000
-    assert account.cash_refunded_cents == 3000
+    assert account.cash_collected_cents == 3000
+    assert account.cash_refunded_cents == 0
     assert account.corrections_cents == 3000
     assert account.held_cents == 3000
     assert len(account.statements) == 1

@@ -98,6 +98,7 @@ def issue(
     serials: tuple[str, ...] = (),
     quantity: int | None = None,
     reference: str | None = None,
+    allow_duplicate: bool = False,
     note: str | None = None,
     reservation_reference: str | None = None,
     over_cap: str | None = None,
@@ -117,6 +118,16 @@ def issue(
         quantity=quantity,
     )
     party = party_of(target)
+    if not allow_duplicate:
+        movement_records.check_docket(
+            connection,
+            kind=MovementKind.ISSUE,
+            party_id=party.id,
+            type_id=target.container_type.id,
+            quantity=target.quantity,
+            reference=reference,
+            on=occurred_on,
+        )
     if party.role is not PartyRole.CUSTOMER:
         raise RuleViolation(
             f"{party.code} is a {party.role.value}, so stock cannot be issued to it",
@@ -201,6 +212,7 @@ def give_back(
     serials: tuple[str, ...] = (),
     quantity: int | None = None,
     reference: str | None = None,
+    allow_duplicate: bool = False,
     note: str | None = None,
 ) -> Movement:
     """Take containers back from a party and release the deposit they carried."""
@@ -213,6 +225,16 @@ def give_back(
         quantity=quantity,
     )
     party = party_of(target)
+    if not allow_duplicate:
+        movement_records.check_docket(
+            connection,
+            kind=MovementKind.RETURN,
+            party_id=party.id,
+            type_id=target.container_type.id,
+            quantity=target.quantity,
+            reference=reference,
+            on=occurred_on,
+        )
     custody.require_held_by_then(connection, target=target, occurred_on=occurred_on)
     movement = movement_records.insert(
         connection,
@@ -330,6 +352,13 @@ def hand_over(
             "a transfer needs two different parties",
             code="movement.same_location",
             party=sender.code,
+        )
+    if receiver.role is PartyRole.DEPOT:
+        raise RuleViolation(
+            f"{receiver.code} is a depot, which answers for no deposit. "
+            "Record the stock as a return from the party that held it.",
+            code="movement.to_depot",
+            party=receiver.code,
         )
     # The deposit goes with the containers, so the receiver takes on liability it did
     # not have before: a cap that would have refused the issue is not there to refuse
