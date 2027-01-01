@@ -185,6 +185,8 @@ def test_a_change_that_keeps_size_and_date_refuses_the_release(repo: Path) -> No
     git("config", "user.email", "desk@example.com")
     git("config", "user.name", "Desk")
     git("config", "core.autocrlf", "false")
+    # Linux also keeps a change time, which gives the edit away once a second has passed.
+    git("config", "core.trustctime", "false")
     target = repo / "notes.txt"
     target.write_bytes(b"one\n")
     # Older than the index, so git has no reason of its own to read the file again.
