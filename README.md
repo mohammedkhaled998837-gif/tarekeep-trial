@@ -129,6 +129,7 @@ the customer still owes. Record the payment with `parties settle --collected`.
   on the issue or `reservations fulfil ID --movement MOV` afterwards. A short
   issue needs a note. Use `reservations fulfil ID --by-hand --note "used own stock"`
   to close a promise without issuing stock. These closures are listed separately.
+  Cancelling the issue opens the promise again. After its last day it expires instead.
 - To correct a future price, use `types withdraw-rate KEG --from 2027-03-01 --reason "decimal point"`
   or `parties withdraw-rate BETA KEG --from 2027-03-01 --reason "decimal point"`.
   Then enter the right price. Only unused future prices can be withdrawn. Each

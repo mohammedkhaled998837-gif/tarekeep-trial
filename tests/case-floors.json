@@ -252,7 +252,7 @@
   "test_entrypoint.py": 11,
   "test_error_contract.py": 11,
   "test_errors.py": 7,
-  "test_five_months.py": 22,
+  "test_five_months.py": 25,
   "test_gate_consistency.py": 6,
   "test_guards.py": 6,
   "test_hygiene.py": 7,

@@ -15,20 +15,33 @@ from tarekeep.cli.context import AppContext
 from tarekeep.cli.output import Report, emit
 from tarekeep.domain.container_types import require_type
 from tarekeep.domain.parties import require_party
-from tarekeep.spec.models import Movement
+from tarekeep.spec.enums import ReservationStatus
+from tarekeep.spec.models import Movement, Reservation
 
 Recorder = Callable[..., Movement]
 
 
-def show_movement(context: AppContext, movement: Movement) -> None:
-    """Report one recorded movement."""
+def show_movement(
+    context: AppContext, movement: Movement, reopened: Reservation | None = None
+) -> None:
+    """Report one recorded movement, and the promise it put back if there was one."""
     container_type = require_type(context.database.connection, movement.type_id)
     line = (
         f"{movement.id}  {movement.kind.value}  {movement.quantity} x {container_type.code}"
         f"  on {movement.occurred_on.isoformat()}"
     )
+    payload: dict[str, Any] = {"movement": movement.payload()}
+    lines = [line]
+    if reopened is not None:
+        payload["reservation"] = reopened.payload()
+        until = reopened.expires_on.isoformat()
+        lines.append(
+            f"{reopened.id}  open again, {reopened.quantity} promised until {until}"
+            if reopened.status is ReservationStatus.OPEN
+            else f"{reopened.id}  expired, the promise ended on {until}"
+        )
     emit(
-        Report(payload={"movement": movement.payload()}, lines=(line,)),
+        Report(payload=payload, lines=tuple(lines)),
         as_json=context.as_json,
         out=sys.stdout,
     )

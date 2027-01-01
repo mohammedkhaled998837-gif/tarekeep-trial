@@ -390,6 +390,77 @@ def test_stock_sent_out_before_the_promise_does_not_keep_it(desk: Desk) -> None:
     assert desk.read(*args)["reservation"]["movement_id"] == issued
 
 
+def kept_counts(desk: Desk, day: str = DAY) -> tuple[int, int]:
+    parties = read_on(desk, day, "reports", "promise-parties", "--since", "2026-12-01")
+    pickups = read_on(desk, day, "reports", "pickup-accuracy", "--since", "2026-12-01")
+    return sum(row["kept"] for row in parties["parties"]), pickups["kept"]
+
+
+def test_a_cancelled_issue_opens_its_promise_again(desk: Desk) -> None:
+    order = promise(desk, "ACME", "20")
+    issue = ("movements", "issue", *STOCK, "20", "--reservation", order)
+    first = desk.read(*issue)["movement"]["id"]
+    assert kept_counts(desk) == (1, 1)
+    answer = desk.call("movements", "reverse", first, "--reason", "van broke down")
+    assert f"{order}  open again, 20 promised until 2026-12-20" in answer
+    assert kept_counts(desk) == (0, 0)
+    desk.call("parties", "add", "BETA", "Beta")
+    taken = desk.call("movements", "issue", "--party", "BETA", *YARD, "85", fails=True)
+    assert order in taken and "--over-promise" in taken
+    second = desk.read(*issue)["movement"]["id"]
+    held = desk.read("reservations", "show", order)["reservation"]
+    assert (held["status"], held["movement_id"]) == ("fulfilled", second)
+    assert kept_counts(desk) == (1, 1)
+    desk.call("db", "verify")
+
+
+def test_an_issue_cancelled_after_the_hold_day_leaves_an_expired_promise(desk: Desk) -> None:
+    order = promise(desk, "ACME", "20")
+    first = desk.read("movements", "issue", *STOCK, "20", "--reservation", order)["movement"]["id"]
+    later = "2026-12-28"
+    answer = read_on(desk, later, "movements", "reverse", first, "--reason", "van broke down")
+    gone = answer["reservation"]
+    assert (gone["status"], gone["movement_id"]) == ("expired", None)
+    assert kept_counts(desk, later) == (0, 0)
+    desk.call("db", "verify", day=later)
+
+
+@pytest.mark.parametrize("returned", [False, True])
+def test_a_corrected_docket_keeps_its_promise(desk: Desk, returned: bool) -> None:
+    order = promise(desk, "ACME", "20")
+    first = desk.read("movements", "issue", *STOCK, "20", "--reservation", order)["movement"]["id"]
+    if returned:
+        desk.call("movements", "return", *STOCK, "1")
+    correct = ("movements", "correct-quantity", first, "--quantity", "12", "--reason", "12 loaded")
+    booked = desk.read(*correct)["movement"]["id"]
+    docket = first if returned else booked
+    held = desk.read("reservations", "show", order)["reservation"]
+    assert (held["status"], held["movement_id"], held["close_note"]) == (
+        "fulfilled",
+        docket,
+        "12 loaded",
+    )
+    assert kept_counts(desk) == (1, 1)
+    if returned:
+        back = (
+            "movements",
+            "correct-quantity",
+            first,
+            "--quantity",
+            "20",
+            "--reason",
+            "20 after all",
+        )
+        desk.call(*back)
+        held = desk.read("reservations", "show", order)["reservation"]
+        assert (held["movement_id"], held["close_note"]) == (first, f"issued as {first}")
+        return
+    answer = desk.call("movements", "reverse", docket, "--reason", "van broke down")
+    assert f"{order}  open again" in answer
+    assert kept_counts(desk) == (0, 0)
+    desk.call("db", "verify")
+
+
 def test_only_unused_live_issues_fit_and_manual_closures_are_separate(desk: Desk) -> None:
     order = promise(desk, "ACME", "10")
     first = desk.read("movements", "issue", *STOCK, "10")["movement"]["id"]

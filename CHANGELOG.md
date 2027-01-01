@@ -25,7 +25,9 @@ All notable changes to this project are recorded here. The format follows
   with a signed reason. `types show` displays the current and next price.
 - Issues protect other customers' reservations unless a supervisor signs an
   exception. Fulfilment links to an unused issue made since the promise or
-  records a separate manual closure with a note.
+  records a separate manual closure with a note. Cancelling that issue opens the
+  promise again, or lets it expire when its last day has passed. A corrected
+  quantity keeps the promise on the new docket.
 - Aged-loss previews leave no record. Historical previews are excluded from
   totals. Period reviews and unposted counts use the status on the requested day.
 - Imports list bad lines and roll back the file. Receipt numbers are checked
@@ -35,6 +37,9 @@ All notable changes to this project are recorded here. The format follows
 - Losses, count shortages and aged write-offs transfer the original deposit to the
   depot. Refunds and payouts now deduct that money. Reversing a loss restores
   the stock and credit on the reversal date.
+- After an upgrade this also counts for losses booked before it, in closed months
+  too: a customer shown 525.00 refundable, with 60.00 lost, now shows 465.00.
+  Check refunds already paid to customers who lost containers.
 - `movements correct-quantity` puts a pooled issue right at its original price and
   age, including after a period close. Once part of it has come back, only the
   difference is booked. Late entries affect only the parties involved.

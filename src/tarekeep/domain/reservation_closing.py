@@ -8,6 +8,7 @@ is one audit event with the promise as it stood before and after.
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 
 from tarekeep.clock import Clock, to_iso_date, to_timestamp
 from tarekeep.domain import audit
@@ -202,6 +203,99 @@ def fulfil_for_issue(
         reference=reference,
         movement_id=movement_id,
         note=note if quantity < reservation.quantity else f"issued as {movement_id}",
+    )
+
+
+def kept_by(connection: sqlite3.Connection, movement_id: str) -> Reservation | None:
+    """The promise an issue kept, if it kept one."""
+    row = connection.execute(
+        "SELECT * FROM reservations WHERE movement_id = ?", (movement_id,)
+    ).fetchone()
+    return None if row is None else reservation_from_row(row)
+
+
+def reopen_for_cancelled_issue(
+    connection: sqlite3.Connection, clock: Clock, *, actor: Actor, movement_id: str
+) -> Reservation | None:
+    """Put a promise back once the issue that kept it is cancelled.
+
+    The stock is in the yard again, so the promise holds it again. When its last
+    day has gone by nobody can collect it any more, and it lapses at once.
+    """
+    kept = kept_by(connection, movement_id)
+    if kept is None:
+        return None
+    opened = replace(
+        kept,
+        status=ReservationStatus.OPEN,
+        closed_at=None,
+        close_note=None,
+        movement_id=None,
+    )
+    connection.execute(
+        """UPDATE reservations SET status = ?, closed_at = NULL, closed_by = NULL,
+           close_note = NULL, movement_id = NULL WHERE id = ?""",
+        (opened.status.value, kept.id),
+    )
+    audit.record(
+        connection,
+        clock,
+        actor=actor,
+        action="reservation.reopen",
+        entity_type="reservation",
+        entity_id=kept.id,
+        before=kept.payload(),
+        after=opened.payload(),
+    )
+    if opened.expires_on >= clock.now().date():
+        return opened
+    return _close(
+        connection,
+        clock,
+        actor=actor,
+        reservation=opened,
+        status=ReservationStatus.EXPIRED,
+        note=f"{movement_id} cancelled",
+        action="reservation.expire",
+    )
+
+
+def follow_correction(
+    connection: sqlite3.Connection,
+    clock: Clock,
+    *,
+    actor: Actor,
+    old_movement: str,
+    new_movement: str,
+    was: int,
+    quantity: int,
+    reason: str,
+) -> None:
+    """Keep a promise on the docket that replaced its issue, and say why it is short."""
+    kept = kept_by(connection, old_movement)
+    if kept is None:
+        return
+    note = kept.close_note
+    if quantity < kept.quantity:
+        note = reason
+    elif was < kept.quantity or note == f"issued as {old_movement}":
+        note = f"issued as {new_movement}"
+    moved = replace(kept, movement_id=new_movement, close_note=note)
+    if moved == kept:
+        return
+    connection.execute(
+        "UPDATE reservations SET movement_id = ?, close_note = ? WHERE id = ?",
+        (new_movement, note, kept.id),
+    )
+    audit.record(
+        connection,
+        clock,
+        actor=actor,
+        action="reservation.correct",
+        entity_type="reservation",
+        entity_id=kept.id,
+        before=kept.payload(),
+        after=moved.payload(),
     )
 
 

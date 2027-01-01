@@ -17,7 +17,7 @@ import sqlite3
 from datetime import date
 
 from tarekeep.clock import Clock
-from tarekeep.domain import movement_records, periods, pool_balances
+from tarekeep.domain import movement_records, periods, pool_balances, reservation_closing
 from tarekeep.domain.containers import require_container, transition
 from tarekeep.domain.holdings import consume_from, open_holding, require_within_limit
 from tarekeep.domain.movement_custody import send_out
@@ -56,7 +56,28 @@ def reverse(
     the operator passes ``on`` and books it in the open month instead: the
     original month has already been reported, and changing it now would edit
     figures someone reconciled against.
+
+    A promise the issue had kept is open again, or expired when its day has passed.
     """
+    reversal = _reverse(
+        connection, clock, actor=actor, movement_id=movement_id, reason=reason, on=on
+    )
+    reservation_closing.reopen_for_cancelled_issue(
+        connection, clock, actor=actor, movement_id=movement_id.strip()
+    )
+    return reversal
+
+
+def _reverse(
+    connection: sqlite3.Connection,
+    clock: Clock,
+    *,
+    actor: Actor,
+    movement_id: str,
+    reason: str,
+    on: date | None,
+) -> Movement:
+    """Record the opposite movement, and leave any promise to the caller."""
     require_capability(actor, Capability.RECORD_MOVEMENT)
     if not reason.strip():
         raise RuleViolation(
@@ -304,7 +325,7 @@ def _undo_reductions(
     for movement_id, quantity in rows:
         if difference <= 0:
             break
-        undone = reverse(
+        undone = _reverse(
             connection, clock, actor=actor, movement_id=movement_id, reason=reason, on=on
         )
         difference -= int(quantity)
@@ -467,7 +488,7 @@ def correct_quantity(
     if lot is None:
         raise RuleViolation("the issue has no lot", code="movement.reversal_conflict")
     if corrected or int(lot["quantity_outstanding"]) != int(lot["quantity_issued"]):
-        return _correct_by_difference(
+        correction = _correct_by_difference(
             connection,
             clock,
             actor=actor,
@@ -479,8 +500,19 @@ def correct_quantity(
             reason=reason,
             on=on or clock.now().date(),
         )
+        reservation_closing.follow_correction(
+            connection,
+            clock,
+            actor=actor,
+            old_movement=original.id,
+            new_movement=original.id,
+            was=original.quantity + corrected,
+            quantity=quantity,
+            reason=reason,
+        )
+        return correction
     on = on or _correction_day(connection, clock, original.occurred_on)
-    reverse(connection, clock, actor=actor, movement_id=original.id, reason=reason, on=on)
+    _reverse(connection, clock, actor=actor, movement_id=original.id, reason=reason, on=on)
     rate = int(lot["rate_cents"])
     require_within_limit(connection, party_id=party.id, additional_cents=quantity * rate, on=on)
     replacement = movement_records.insert(
@@ -509,5 +541,15 @@ def correct_quantity(
         quantity=quantity,
         issued_on=date.fromisoformat(str(lot["issued_on"])),
         acquired_on=on,
+    )
+    reservation_closing.follow_correction(
+        connection,
+        clock,
+        actor=actor,
+        old_movement=original.id,
+        new_movement=replacement.id,
+        was=original.quantity,
+        quantity=quantity,
+        reason=reason,
     )
     return replacement

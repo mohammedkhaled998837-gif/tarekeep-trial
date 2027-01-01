@@ -11,7 +11,8 @@ from tarekeep.cli.context import AppContext
 from tarekeep.cli.dates import day_or_today
 from tarekeep.cli.movement_view import record_movement, show_movement
 from tarekeep.clock import parse_iso_date
-from tarekeep.domain import movement_reversal, movements
+from tarekeep.domain import movement_reversal, movements, reservation_closing
+from tarekeep.domain.reservations import require_reservation
 from tarekeep.errors import InputError
 
 Command = TypeVar("Command", bound=Callable[..., Any])
@@ -231,6 +232,7 @@ def reverse_command(
     """Record the opposite of a wrongly entered issue, return, transfer or loss."""
     signer = context.signed_in()
     with context.database.transaction() as connection:
+        kept = reservation_closing.kept_by(connection, movement_id.strip())
         reversal = movement_reversal.reverse(
             connection,
             context.clock,
@@ -239,7 +241,8 @@ def reverse_command(
             reason=reason,
             on=None if on_text is None else parse_iso_date(on_text, field="on"),
         )
-    show_movement(context, reversal)
+        reopened = None if kept is None else require_reservation(connection, kept.id)
+    show_movement(context, reversal, reopened)
 
 
 @movement_group.command("correct-quantity")
