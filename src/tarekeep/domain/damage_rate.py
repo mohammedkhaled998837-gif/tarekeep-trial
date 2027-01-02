@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.domain.holding_queries import ISSUE_ENTRIES
 from tarekeep.domain.movement_records import live_movement
 
 HUNDRED = 100
@@ -49,12 +50,15 @@ def damage_rates(
     rows = connection.execute(
         f"""
         SELECT t.code, t.name,
-               COALESCE(SUM(CASE WHEN m.kind = 'issue' THEN m.quantity ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN m.kind = 'damage' THEN m.quantity ELSE 0 END), 0)
-        FROM movements AS m
+               COALESCE(SUM(m.issued), 0), COALESCE(SUM(m.damaged), 0)
+        FROM (
+            SELECT type_id, occurred_on, quantity AS issued, 0 AS damaged FROM ({ISSUE_ENTRIES})
+            UNION ALL
+            SELECT d.type_id, d.occurred_on, 0, d.quantity FROM movements AS d
+            WHERE d.kind = 'damage' AND {live_movement("d", ":until")}
+        ) AS m
         JOIN container_types AS t ON t.id = m.type_id
         WHERE m.occurred_on >= :since AND m.occurred_on <= :until
-          AND m.kind IN ('issue', 'damage') AND {live_movement("m", ":until")}
         GROUP BY t.id
         """,
         {"since": to_iso_date(since), "until": to_iso_date(until)},

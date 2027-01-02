@@ -6,6 +6,66 @@ All notable changes to this project are recorded here. The format follows
 
 ## Unreleased
 
+## 1.8.1
+
+- Debts for lost stock, merged customers and past months read right again.
+- `reports collection-run` lists a customer who lost everything and owes for it. An
+  account switched off with a debt is listed too, with the command that opens it again.
+- `db verify` and `db healthcheck` no longer fail when a customer was repaid in full and
+  lost stock later. A refund of more than was ever collected is still a finding.
+- Switching a customer off or retiring a type no longer changes the figures of a past
+  day: `summary`, `liability`, `exposure`, `headroom`, `container-value`, `pool`,
+  `stock-turns`, `count-coverage`, `revaluation`, `statement-coverage` and the statement
+  export keep both, by code. `exposure --as-of` reads `--tag`.
+- `parties merge` joins two records that held the same pooled type, and its dry run
+  refuses what the merge refuses. Statements that both records had for one month stay
+  valid; `statements supersede` replaces them with one page. Schema 32 records which
+  account a payment was booked on. It also repairs books merged by an earlier version,
+  and gives a cap moved by such a merge back to the record it was set on.
+- A quantity corrected after stock had moved counts once, with its difference, on the day
+  it was put right. This changes `collection-rate`, `collection-trend`,
+  `deposit-summary`, `party-months`, `type-months`, `refund-gap`, the return rates and
+  lags, `type-demand`, `issue-size`, `damage-rate`, `stock-turns`, `weekday-load` and the
+  return receipt. An issue cancelled in a later month takes
+  its charge back in that month.
+- `value-trend` counts a return entered late once. `turn-time` leaves out cancelled and
+  corrected issues. `serial-holders` leaves out serials that were written off.
+  `rate-missing` shows one line for each price a customer holds.
+- `movements correct-quantity` downwards no longer asks for the cap or the promises.
+- `parties pay-out` pays the smaller of what was due on the day and what is due now, and
+  its dry run gives the same answer. `parties reverse-pay-out` works after one of its
+  refunds was taken back alone.
+- `ledger import-movements` refuses rows that are already booked, with or without a
+  docket, and takes `--allow-duplicate`.
+- `letters demand` says what is still to pay after payments and losses. A customer who lost
+  everything is asked for that deposit and no longer told that nothing is outstanding.
+- `letters receipt` refuses a receipt that was taken back. `counts cancel` takes a count
+  that is still open. A late return that does not fit names the day it can be booked on.
+
+Changed in 1.8.0 and missing from its notes; the figures since 1.8.0 are right:
+
+- A transfer no longer counts as a new charge in `collection-rate`, `collection-trend`
+  and `deposit-summary`.
+- HELD in `refund-runway` is the cash held, not the deposit owed.
+- `overview`, `container-age`, `quiet-actors`, `turn-time` and `party-payment-speed` read
+  the day asked for.
+- CSV columns that ended in `_cents` lost the ending and hold decimal amounts:
+  `over` and `worst_over` in `cap-months`; `value` in `count-sites`, `count-value`,
+  `deposit-months`, `in-transit`, `late-months`, `quarantine` and `serial-holders`;
+  `rate` in `count-value`; `short`, `long` and `net` in `count-value-trend`; `closing` in
+  `open-statements`, `settlement-lag` and `statement-undelivered`; `cash`, `owed` and
+  `excess` in `party-credit`; `charged`, `collected` and `unpaid` in `party-months`;
+  `charged` in `type-months`; `rate`, `list` and `gap` in `rate-discount`; `held`,
+  `refunded` and `pace` in `refund-runway`; `collected`, `refunded` and `net` in
+  `settlement-clerk` and `settlement-method`. In `loss-months`, `cost_cents` is now
+  `forfeited`.
+- New CSV columns: `forfeited` in `daily-cash`, `deposit-balance`, `reconciliation`,
+  `loss-by-party` and `loss-by-type`; `corrections` in `daily-cash`; `lost`, `damaged` and
+  `scrapped` in `losses` and `loss-months`; `state` in `payouts`; `by_hand` in `promises`,
+  `promise-months` and `promise-parties`.
+
+Released 2027-01-02.
+
 ## 1.8.0
 
 - Pooled release and scrap draw only on stock waiting for inspection. Scrap no

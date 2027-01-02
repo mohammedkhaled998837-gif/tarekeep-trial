@@ -18,7 +18,7 @@ from tarekeep.domain.letter_render import (
     paragraph,
     rows_table,
 )
-from tarekeep.domain.movement_records import live_movement
+from tarekeep.domain.movement_records import came_back, live_movement
 from tarekeep.domain.settlement_queries import live_collected, live_refunded
 from tarekeep.money import format_cents
 
@@ -43,7 +43,7 @@ def _facts(connection: sqlite3.Connection, *, on: date) -> HandoverFacts:
         f"""
         SELECT COUNT(*),
                COALESCE(SUM(CASE WHEN kind = 'issue' THEN quantity ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN kind = 'return' THEN quantity ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN {came_back("m", ":day")} THEN quantity ELSE 0 END), 0)
         FROM movements AS m WHERE occurred_on = :day AND {live_movement("m", ":day")}
         """,
         {"day": day},

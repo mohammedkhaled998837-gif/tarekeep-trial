@@ -142,7 +142,7 @@ def headroom(
         held_by_party[party_id] = held_by_party.get(party_id, 0) + value
     rows = []
     entries = []
-    for party in list_parties(connection, tag=tag):
+    for party in list_parties(connection, tag=tag, on=on):
         cap = caps.get(party.id)
         if cap is None:
             continue

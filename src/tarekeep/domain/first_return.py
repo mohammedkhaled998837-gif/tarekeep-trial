@@ -12,6 +12,8 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
+from tarekeep.domain.movement_records import came_back
+
 
 @dataclass(frozen=True)
 class FirstRound:
@@ -49,13 +51,12 @@ def first_rounds(connection: sqlite3.Connection) -> tuple[FirstRound, ...]:
     would make a customer look like they came back the day the desk fixed a docket.
     """
     rows = connection.execute(
-        """
+        f"""
         SELECT p.code, p.name,
                (SELECT MIN(m.occurred_on) FROM movements AS m
                  WHERE m.kind = 'issue' AND m.to_party_id = p.id) AS first_issue_on,
                (SELECT MIN(m.occurred_on) FROM movements AS m
-                 WHERE m.kind = 'return' AND m.from_party_id = p.id
-                   AND m.reverses_movement_id IS NULL) AS first_return_on
+                 WHERE m.from_party_id = p.id AND {came_back("m")}) AS first_return_on
         FROM parties AS p
         WHERE EXISTS (
             SELECT 1 FROM movements AS m WHERE m.kind = 'issue' AND m.to_party_id = p.id

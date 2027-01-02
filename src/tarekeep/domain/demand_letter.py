@@ -19,6 +19,7 @@ from tarekeep.domain.letter_render import (
     paragraph,
     rows_table,
 )
+from tarekeep.domain.settlement_queries import positions_as_of
 from tarekeep.money import format_cents
 
 
@@ -44,12 +45,13 @@ def demand_letter(
     party_code: str,
     party_name: str,
     on: date,
-) -> tuple[str, tuple[DemandLine, ...]]:
-    """The letter for one customer, and the lots it names on the letter's day.
+) -> tuple[str, tuple[DemandLine, ...], int]:
+    """The letter for one customer, the lots it names on its day, and what is still to pay.
 
     A demand names what the customer was holding when it was written: a lot given back after
     the letter went out was still theirs to bring back on the day it names, and a letter that
-    dropped it would leave the customer with a demand for less than they owed.
+    dropped it would leave the customer with a demand for less than they owed. What is still
+    to pay counts the stock that was lost and the money already paid, like ``collection-run``.
     """
     type_codes = {
         str(row[0]): str(row[1])
@@ -66,16 +68,28 @@ def demand_letter(
         if holding.party_id == party_id
     )
     total = sum(lot.value_cents for lot in lots)
+    account = positions_as_of(connection, on=on).get(party_id)
+    to_pay = 0 if account is None else max(0, -account.difference_cents)
     oldest = lots[0] if lots else None
     body: list[str] = [
         paragraph(f"{party_name} ({party_code})"),
         paragraph(f"{on.isoformat()}"),
         heading_line("Deposit outstanding"),
-        paragraph(
-            "Our records show the containers below are still with you. Please either bring "
-            "them back or settle the deposit they carry."
-        ),
     ]
+    if lots:
+        body.append(
+            paragraph(
+                "Our records show the containers below are still with you. Please either bring "
+                "them back or settle the deposit they carry."
+            )
+        )
+    elif to_pay:
+        body.append(
+            paragraph(
+                "No containers are still with you. The deposit on the ones that did not come "
+                "back has not been paid in full. Please settle the amount below."
+            )
+        )
     body.extend(
         rows_table(
             ("TYPE", "QUANTITY", "ISSUED", "DAYS OUT", "VALUE"),
@@ -97,6 +111,7 @@ def demand_letter(
                 ("Lots still out", str(len(lots))),
                 ("Containers", str(sum(lot.quantity for lot in lots))),
                 ("Deposit outstanding", format_cents(total)),
+                ("Still to pay after your payments and losses", format_cents(to_pay)),
                 (
                     "Oldest lot issued",
                     "-" if oldest is None else oldest.issued_on.isoformat(),
@@ -104,8 +119,8 @@ def demand_letter(
             ]
         )
     )
-    if not lots:
+    if not lots and not to_pay:
         body.append(paragraph("Nothing is outstanding on this account."))
     body.append(paragraph("Issued by the depot. Keep this page with the containers."))
     title = f"Deposit outstanding - {party_code}"
-    return page(title=title, heading="Deposit outstanding", lines=body), lots
+    return page(title=title, heading="Deposit outstanding", lines=body), lots, to_pay

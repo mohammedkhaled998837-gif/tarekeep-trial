@@ -56,7 +56,7 @@ def demand(context: AppContext, party_reference: str, on_text: str | None, out_p
     connection = context.database.connection
     party = require_party(connection, party_reference)
     on = day_or_today(context, on_text, field="on")
-    body, lots = demand_letter(
+    body, lots, to_pay = demand_letter(
         connection,
         party_id=party.id,
         party_code=party.code,
@@ -73,10 +73,12 @@ def demand(context: AppContext, party_reference: str, on_text: str | None, out_p
                 "party": party.code,
                 "lots": len(lots),
                 "value_cents": total,
+                "to_pay_cents": to_pay,
             },
             lines=(
                 f"wrote {target}",
-                f"{party.code}: {len(lots)} lot(s), {format_cents(total)} outstanding",
+                f"{party.code}: {len(lots)} lot(s), {format_cents(total)} outstanding, "
+                f"{format_cents(to_pay)} to pay",
             ),
         ),
         as_json=context.as_json,

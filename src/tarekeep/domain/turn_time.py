@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import parse_iso_date, to_iso_date
+from tarekeep.domain.movement_records import came_back, live_movement
 
 
 @dataclass(frozen=True)
@@ -41,14 +42,27 @@ class TurnTime:
 
 
 def turn_times(connection: sqlite3.Connection, *, since: date, until: date) -> list[TurnTime]:
-    """Average and worst turnaround per type, for what came back in the period."""
+    """Average and worst turnaround per type, for what came back in the period.
+
+    A lot is back on the day of its last return, whichever was entered last. A docket that
+    was cancelled or replaced never stayed with anybody, so its lot is no turnaround.
+    """
     rows = connection.execute(
-        """
-        SELECT t.code, t.name, h.issued_on,
-               CASE WHEN h.closed_on <= :until THEN h.closed_on END
-        FROM deposit_holdings AS h
-        JOIN container_types AS t ON t.id = h.type_id
-        WHERE h.acquired_on <= :until AND (h.closed_on IS NULL OR h.closed_on >= :since)
+        f"""
+        SELECT * FROM (
+            SELECT t.code, t.name, h.issued_on,
+                   MAX(CASE WHEN {came_back("m", ":until")}
+                            OR (m.kind != 'return' AND {live_movement("m", ":until")})
+                       THEN m.occurred_on END) AS back_on,
+                   h.quantity_issued - COALESCE(SUM(
+                       CASE WHEN m.id IS NULL THEN 0 ELSE hc.quantity END), 0) AS still_out
+            FROM deposit_holdings AS h
+            JOIN container_types AS t ON t.id = h.type_id
+            LEFT JOIN holding_consumptions AS hc ON hc.holding_id = h.id
+            LEFT JOIN movements AS m ON m.id = hc.movement_id AND m.occurred_on <= :until
+            WHERE h.acquired_on <= :until
+            GROUP BY h.id
+        ) WHERE still_out > 0 OR back_on >= :since
         """,
         {"since": to_iso_date(since), "until": to_iso_date(until)},
     ).fetchall()
@@ -59,8 +73,8 @@ def turn_times(connection: sqlite3.Connection, *, since: date, until: date) -> l
         code = str(row[0])
         names[code] = str(row[1])
         issued = parse_iso_date(str(row[2])[:10], field="issued_on")
-        if row[3] is not None:
-            closed = parse_iso_date(str(row[3])[:10], field="closed_on")
+        if not row[4]:
+            closed = parse_iso_date(str(row[3])[:10], field="back_on")
             returned.setdefault(code, []).append((closed - issued).days)
         else:
             still_out.setdefault(code, []).append((until - issued).days)

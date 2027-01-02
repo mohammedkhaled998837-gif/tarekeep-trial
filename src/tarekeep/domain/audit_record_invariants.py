@@ -54,15 +54,25 @@ def settlements_are_on_the_record(connection: sqlite3.Connection) -> Check:
     The event is written in the same transaction as the money, so a settlement without
     one was written around the tool. That matters more here than anywhere else: cash
     is the number an operator is asked to explain, and the record of who moved it is
-    the only answer.
+    the only answer. Money of a merged customer is on the record of the account it was
+    booked on at the time.
     """
     rows = connection.execute(
         """
+        WITH RECURSIVE records(party_id, was) AS (
+            SELECT entity_id, json_extract(before_json, '$.source.id')
+            FROM audit_events WHERE action = 'party.merge'
+            UNION
+            SELECT r.party_id, json_extract(m.before_json, '$.source.id')
+            FROM records AS r
+            JOIN audit_events AS m ON m.action = 'party.merge' AND m.entity_id = r.was
+        )
         SELECT s.id AS id, s.kind AS kind, s.reverses_settlement_id AS reverses
         FROM settlements AS s
         LEFT JOIN audit_events AS e
           ON e.entity_type = 'party'
-         AND e.entity_id = s.party_id
+         AND (e.entity_id = s.party_id
+              OR e.entity_id IN (SELECT was FROM records WHERE party_id = s.party_id))
          AND e.action = CASE
              WHEN s.reverses_settlement_id IS NULL THEN 'settlement.' || s.kind
              ELSE 'settlement.reversed'
@@ -564,7 +574,8 @@ def statements_do_not_cover_the_same_days(connection: sqlite3.Connection) -> Che
 
     The tool refuses an overlap when it issues one, so a pair here was written around it.
     Two live pages for the same days both claim the closing balance, and the customer is
-    asked to pay the same deposit twice.
+    asked to pay the same deposit twice. Two pages written for two records that were merged
+    later are both right: each covers the stock its own record had.
     """
     rows = connection.execute(
         """
@@ -581,10 +592,12 @@ def statements_do_not_cover_the_same_days(connection: sqlite3.Connection) -> Che
         ORDER BY a.id, b.id
         """
     ).fetchall()
+    pages = statement_audit.issued_pages(connection)
     failures = tuple(
         f"{row['party_id']}: {row['first_id']} ({row['first_start']}..{row['first_end']}) "
         f"overlaps {row['second_id']} ({row['second_start']}..{row['second_end']})"
         for row in rows
+        if not pages.issued_apart(str(row["first_id"]), str(row["second_id"]))
     )
     total = connection.execute(
         "SELECT count(*) FROM statements WHERE superseded_by IS NULL"

@@ -164,7 +164,8 @@ def consume(
         )
     remaining = quantity
     taken: list[Consumption] = []
-    for holding in open_holdings(connection, party_id=party_id, type_id=type_id):
+    lots = open_holdings(connection, party_id=party_id, type_id=type_id)
+    for holding in lots:
         if remaining == 0:
             break
         if holding.acquired_on > on:
@@ -199,7 +200,7 @@ def consume(
         remaining -= take
     if remaining:
         raise RuleViolation(
-            f"the party holds {quantity - remaining} of that type, not {quantity}",
+            _too_few(lots, quantity=quantity, on=on),
             code="holding.insufficient",
             party_id=party_id,
             type_id=type_id,
@@ -207,6 +208,23 @@ def consume(
             available=quantity - remaining,
         )
     return taken
+
+
+def _too_few(lots: list[Holding], *, quantity: int, on: date) -> str:
+    """Say what is really held, and the first day the movement fits when a later one does."""
+
+    def out_by(day: date) -> int:
+        return sum(lot.quantity_outstanding for lot in lots if lot.acquired_on <= day)
+
+    held = out_by(date.max)
+    if held < quantity:
+        return f"the party holds {held} of that type, not {quantity}"
+    fits = next(day for day in sorted(lot.acquired_on for lot in lots) if out_by(day) >= quantity)
+    return (
+        f"the party holds {held} of that type, but only {out_by(on)} of them went out by "
+        f"{to_iso_date(on)}. Use --on {to_iso_date(fits)} or later, and keep the day on the "
+        "paper in --note"
+    )
 
 
 def consume_from(

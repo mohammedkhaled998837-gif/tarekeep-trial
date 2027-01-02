@@ -286,7 +286,7 @@ def _correction_day(connection: sqlite3.Connection, clock: Clock, original: date
 
 
 def _correction_mark(original: Movement) -> str:
-    return f"correction of {original.id}"
+    return f"{movement_records.CORRECTION_OF}{original.id}"
 
 
 def _corrected_by(connection: sqlite3.Connection, original: Movement) -> int:
@@ -514,7 +514,10 @@ def correct_quantity(
     on = on or _correction_day(connection, clock, original.occurred_on)
     _reverse(connection, clock, actor=actor, movement_id=original.id, reason=reason, on=on)
     rate = int(lot["rate_cents"])
-    require_within_limit(connection, party_id=party.id, additional_cents=quantity * rate, on=on)
+    # Less stock and less deposit than before ask nobody's leave again.
+    takes_less = difference < 0
+    if not takes_less:
+        require_within_limit(connection, party_id=party.id, additional_cents=quantity * rate, on=on)
     replacement = movement_records.insert(
         connection,
         clock,
@@ -528,6 +531,7 @@ def correct_quantity(
         reference=original.reference,
         over_promise=over_promise,
         note=reason,
+        takes_less=takes_less,
     )
     send_out(
         connection, clock, actor=actor, target=target, occurred_on=on, movement_id=replacement.id

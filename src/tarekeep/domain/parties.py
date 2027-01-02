@@ -10,14 +10,14 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from datetime import date
 from typing import Any
 
-from tarekeep.clock import Clock
+from tarekeep.clock import Clock, to_iso_date
 from tarekeep.domain import audit
 from tarekeep.domain.actors import clean_name
 from tarekeep.domain.party_admin import (
     clean_contact,
-    merge_parties,
     rename_party,
     set_active,
     set_contact,
@@ -29,12 +29,14 @@ from tarekeep.domain.party_lookup import (
     require_active_party,
     require_party,
 )
+from tarekeep.domain.party_merge import merge_parties
 from tarekeep.domain.permissions import require_capability
 from tarekeep.errors import ConflictError, InputError
 from tarekeep.identifiers import PARTY
 from tarekeep.spec.enums import Capability, PartyRole
 from tarekeep.spec.models import Actor, Party
 from tarekeep.store.sequences import next_identifier
+from tarekeep.store.sql import active_on
 
 CODE_PATTERN = re.compile(r"^[A-Z][A-Z0-9-]{1,15}$")
 
@@ -139,18 +141,23 @@ def list_parties(
     without_contact: bool = False,
     search: str | None = None,
     tag: str | None = None,
+    on: date | None = None,
 ) -> list[Party]:
     """Parties ordered by code, filtered by role, by status, and by a name fragment.
 
     An operator knows the shop on the corner as "Hassan" and not as ``HSN-1``, so the
-    list answers to a fragment of the name as well as to the code.
+    list answers to a fragment of the name as well as to the code. ``on`` asks who was
+    trading on a past day, which a switch made since does not change.
     """
     clauses: list[str] = []
     parameters: dict[str, Any] = {}
     if role is not None:
         clauses.append("role = :role")
         parameters["role"] = role.value
-    if not include_inactive:
+    if on is not None:
+        clauses.append(active_on("parties"))
+        parameters["on"] = to_iso_date(on)
+    elif not include_inactive:
         clauses.append("active = 1")
     if without_contact:
         clauses.append("phone IS NULL AND email IS NULL")

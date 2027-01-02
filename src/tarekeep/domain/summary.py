@@ -115,14 +115,15 @@ def summarise(
         for change in period_review.post_close_changes(connection)
         if period_start <= change.occurred_on <= period_end
     )
+    # Everybody on the book, switched off or not: an account closed in December still
+    # owed what it owed in November.
+    everybody = list_parties(connection, include_inactive=True)
     day_after_end = period_end + timedelta(days=1)
     opening = sum(
-        opening_value(connection, party_id=party.id, before=period_start)
-        for party in list_parties(connection)
+        opening_value(connection, party_id=party.id, before=period_start) for party in everybody
     )
     closing = sum(
-        opening_value(connection, party_id=party.id, before=day_after_end)
-        for party in list_parties(connection)
+        opening_value(connection, party_id=party.id, before=day_after_end) for party in everybody
     )
     # The money that left the business, and the guards that were set aside: a period end
     # that says what the book was worth without saying what was paid back and what was let

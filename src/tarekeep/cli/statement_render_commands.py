@@ -38,7 +38,7 @@ def _period(from_text: str, to_text: str) -> tuple[date, date]:
 
 def _type_codes(connection: sqlite3.Connection) -> dict[str, str]:
     """Type id to code, which is how a page names a crate to a customer."""
-    return {container_type.id: container_type.code for container_type in list_types(connection)}
+    return {kind.id: kind.code for kind in list_types(connection, include_inactive=True)}
 
 
 def _write(target_path: str, body: str) -> Path:
@@ -111,7 +111,9 @@ def export_lines(
         context.database.connection, period_start=period_start, period_end=period_end
     )
     if tag is not None and tag.strip():
-        wanted = {party.code for party in list_parties(context.database.connection, tag=tag)}
+        connection = context.database.connection
+        tagged = list_parties(connection, tag=tag, include_inactive=True)
+        wanted = {party.code for party in tagged}
         rows = [row for row in rows if row.party_code in wanted]
     target = Path(out_path)
     with target.open("w", newline="", encoding="utf-8") as handle:

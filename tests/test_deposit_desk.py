@@ -185,7 +185,9 @@ def test_correct_quantity_preserves_age_price_and_closed_figures(
     collection = desk.read("reports", "collection-rate", "--since", "2026-11-01")["collection"]
     assert collection["charged_cents"] == expected
     by_type = desk.read("reports", "type-months", "--since", "2026-11-01")["rows"]
-    assert [item["value_cents"] for item in by_type] == [expected]
+    # A closed November keeps its charge, and December carries the difference.
+    months = [expected - 30000, 30000] if closed else [expected]
+    assert [item["value_cents"] for item in by_type] == months
     assert desk.read("parties", "show", "ACME")["holding"]["deposit_cents"] == expected
     assert desk.read("reports", "reconciliation", "--as-of", "2026-11-30")["owed_cents"] == (
         30000 if closed else expected
@@ -536,7 +538,7 @@ def test_upgrade_keeps_old_receipts_and_prices_legacy_aged_loss_once(clock: Fixe
             "INSERT INTO aged_loss_runs VALUES ('old',?,30,0,1,4,12000,?,?)",
             (clock.now().date().isoformat(), actor.id, clock.now().isoformat()),
         )
-        assert apply_migrations(db, clock) == [30, 31]
+        assert apply_migrations(db, clock) == [30, 31, 32]
         assert apply_migrations(db, clock) == []
         assert settlements.require(db, receipt.id) == receipt
         balance = settlements.position(db, party_id=party.id)

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
-from tarekeep.domain.movement_records import live_movement
+from tarekeep.domain.movement_records import came_back
 from tarekeep.domain.settlement_queries import live_refunded
 
 
@@ -55,8 +55,7 @@ def refund_gaps(
         f"""
         SELECT s.id, p.code, s.occurred_on, s.amount_cents,
                (SELECT MAX(m.occurred_on) FROM movements AS m
-                WHERE m.kind = 'return' AND m.from_party_id = s.party_id
-                   AND {live_movement("m", ":until")}
+                WHERE m.from_party_id = s.party_id AND {came_back("m", ":until")}
                   AND m.occurred_on <= s.occurred_on)
         FROM settlements AS s
         JOIN parties AS p ON p.id = s.party_id

@@ -35,8 +35,13 @@ from tarekeep.store.migrations import applied_versions
 @ledger.command("import-movements")
 @click.argument("path")
 @click.option("--dry-run", "dry_run", is_flag=True, help="Validate the file without writing.")
+@click.option(
+    "--allow-duplicate",
+    is_flag=True,
+    help="Book rows that equal movements already on the book, as separate ones.",
+)
 @click.pass_obj
-def import_movements(context: AppContext, path: str, dry_run: bool) -> None:
+def import_movements(context: AppContext, path: str, dry_run: bool, allow_duplicate: bool) -> None:
     """Import the movement history from a CSV, dated as it happened."""
     signer = context.signed_in()
     rows, headers = read_csv(path)
@@ -44,7 +49,9 @@ def import_movements(context: AppContext, path: str, dry_run: bool) -> None:
     with context.database.transaction() as connection:
         outcome = _run_import(
             connection,
-            lambda: imports.movements_from_rows(connection, context.clock, actor=signer, rows=rows),
+            lambda: imports.movements_from_rows(
+                connection, context.clock, actor=signer, rows=rows, allow_duplicate=allow_duplicate
+            ),
             dry_run=dry_run,
         )
     report_import(context, outcome)

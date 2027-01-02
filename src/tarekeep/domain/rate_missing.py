@@ -45,8 +45,8 @@ def missing_rates(connection: sqlite3.Connection, *, on: date) -> tuple[MissingR
     """Every holding with no agreed rate that stood on the day, the biggest first.
 
     The lots are read as they stood on the day: an agreed rate added last week does not change
-    what was missing in March. The published price beside each row is the one on the oldest lot
-    still out, which is the price the customer has been carrying longest.
+    what was missing in March. Lots that went out at different prices are a row each, so the
+    value is what the customer really carries.
     """
     agreed = {
         (str(row[0]), str(row[1]))
@@ -65,20 +65,19 @@ def missing_rates(connection: sqlite3.Connection, *, on: date) -> tuple[MissingR
         str(row[0]): str(row[1])
         for row in connection.execute("SELECT id, code FROM container_types").fetchall()
     }
-    held: dict[tuple[str, str], list[tuple[date, int, int]]] = {}
+    held: dict[tuple[str, str, int], int] = {}
     for lot in outstanding_as_of(connection, on=on):
-        held.setdefault((lot.party_id, lot.type_id), []).append(
-            (lot.issued_on, lot.quantity_outstanding, lot.rate_cents)
-        )
+        at_price = (lot.party_id, lot.type_id, lot.rate_cents)
+        held[at_price] = held.get(at_price, 0) + lot.quantity_outstanding
     rows = [
         (
             names.get(party_id, ("", ""))[0],
             names.get(party_id, ("", ""))[1],
             types.get(type_id, ""),
-            sum(lot[1] for lot in lots),
-            min(lots)[2],
+            quantity,
+            rate_cents,
         )
-        for (party_id, type_id), lots in held.items()
+        for (party_id, type_id, rate_cents), quantity in held.items()
         if (party_id, type_id) not in agreed
     ]
     out = [

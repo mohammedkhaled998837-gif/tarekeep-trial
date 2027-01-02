@@ -77,7 +77,7 @@ def pool(context: AppContext, out_path: str | None) -> None:
     pooled: dict[str, dict[str, int]] = {}
     inspection = inspection_stock(connection, on=context.clock.now().date())
     roles = dict(connection.execute("SELECT id,role FROM parties"))
-    for container_type in list_types(connection):
+    for container_type in list_types(connection, include_inactive=True):
         if container_type.tracking is not Tracking.POOLED:
             continue
         on_site = balance_at(connection, type_id=container_type.id, party_id=None)
@@ -95,6 +95,9 @@ def pool(context: AppContext, out_path: str | None) -> None:
         if outside != customers + carriers:
             values["with_depots"] = outside - customers - carriers
         values["total"] = on_site + outside + waiting
+        # A retired type stays on the page for as long as there is stock of it to find.
+        if not (container_type.active or values["total"]):
+            continue
         pooled[container_type.code] = {**values, "with_parties": outside}
         for label, qty in values.items():
             rows.append((f"{container_type.code} {label.replace('_', ' ')}", str(qty)))

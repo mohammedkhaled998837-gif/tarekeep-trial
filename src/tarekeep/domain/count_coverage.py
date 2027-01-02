@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
+from tarekeep.store.sql import active_on
 
 
 @dataclass(frozen=True)
@@ -43,13 +44,13 @@ class CountCoverage:
 
 
 def count_coverage(connection: sqlite3.Connection, *, on: date) -> tuple[CountCoverage, ...]:
-    """Every active type with its last posted count by the day, the stalest first.
+    """Every type in use on the day with its last posted count by the day, the stalest first.
 
     A count posted in December had not been posted in November, so a page drawn for November
     that counted it would call a type covered that nobody had counted yet.
     """
     rows = connection.execute(
-        """
+        f"""
         SELECT t.code, t.name,
                COUNT(DISTINCT c.id),
                MAX(c.posted_at)
@@ -57,7 +58,7 @@ def count_coverage(connection: sqlite3.Connection, *, on: date) -> tuple[CountCo
         LEFT JOIN count_lines AS l ON l.type_id = t.id
         LEFT JOIN count_sessions AS c ON c.id = l.session_id AND c.posted_at IS NOT NULL
                                     AND substr(c.posted_at, 1, 10) <= :on
-        WHERE t.active = 1
+        WHERE {active_on("t")}
         GROUP BY t.id
         ORDER BY t.code
         """,

@@ -1,7 +1,7 @@
-"""The administrative side of a party: contact details, the cap and folding duplicates.
+"""The administrative side of a party: contact details, the cap and closing an account.
 
 These are the writes an operator makes after a customer is on the books: a phone number
-that changed, a cap raised for a big week, a second record keyed by mistake. They sit
+that changed, a cap raised for a big week, an account nobody trades on any more. They sit
 apart from creating and listing parties so neither module has to know the other's queries.
 """
 
@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import Clock
@@ -114,45 +113,6 @@ def set_contact(
     return updated
 
 
-# Every column that names a party. A merge has to repoint all of them, or the two
-# records stay two records in every report that reads one of these.
-_PARTY_COLUMNS = (
-    ("movements", "from_party_id"),
-    ("movements", "to_party_id"),
-    ("containers", "holder_party_id"),
-    ("deposit_holdings", "party_id"),
-    ("pool_balances", "party_id"),
-    ("statements", "party_id"),
-    ("count_sessions", "location_party_id"),
-    ("reservations", "party_id"),
-    ("party_rates", "party_id"),
-    ("settlements", "party_id"),
-    ("party_deposit_limits", "party_id"),
-)
-
-
-@dataclass(frozen=True)
-class MergePreview:
-    """What a merge would move, before any of it moves."""
-
-    source: str
-    target: str
-    moves: tuple[tuple[str, int], ...]
-    blocked: str | None
-    clearance: tuple[str, ...] = ()
-
-    def payload(self) -> dict[str, object]:
-        """The preview as the JSON surface shows it."""
-        return {
-            "source": self.source,
-            "target": self.target,
-            "moves": [{"what": what, "rows": rows} for what, rows in self.moves],
-            "total": sum(rows for _, rows in self.moves),
-            "blocked": self.blocked,
-            "clearance": list(self.clearance),
-        }
-
-
 def clearance(connection: sqlite3.Connection, party: Party, cash: int) -> str:
     """List the actions in order. Returning every unit releases the remaining credit."""
     commands = []
@@ -186,161 +146,6 @@ def clearance(connection: sqlite3.Connection, party: Party, cash: int) -> str:
     if commands and not party.active:
         commands.insert(0, f"parties activate {party.code}")
     return "\n".join(commands)
-
-
-def preview_merge(
-    connection: sqlite3.Connection, *, source_reference: str, target_reference: str
-) -> MergePreview:
-    """Count what a merge would move, and say whether it would be refused.
-
-    A merge is not reversible from the tool, so it is worth seeing the size of it first: a
-    source with four hundred movements is a different decision from one with two.
-    """
-    source = require_party(connection, source_reference)
-    target = require_party(connection, target_reference)
-    moves: list[tuple[str, int]] = []
-    for table, column in _PARTY_COLUMNS:
-        rows = int(
-            connection.execute(
-                f"SELECT COUNT(*) FROM {table} WHERE {column} = ?",
-                (source.id,),
-            ).fetchone()[0]
-        )
-        if rows:
-            moves.append((f"{table}.{column}", rows))
-    blocked: str | None = None
-    steps = ""
-    if source.id == target.id:
-        blocked = "a party cannot be merged into itself"
-    elif not target.active:
-        blocked = f"party {target.code} is not active"
-    else:
-        outstanding = int(
-            connection.execute(
-                "SELECT COALESCE(SUM(quantity_outstanding), 0) FROM deposit_holdings "
-                "WHERE party_id = ?",
-                (source.id,),
-            ).fetchone()[0]
-        )
-        steps = clearance(connection, source, cash_held(connection, party_id=source.id))
-        if outstanding:
-            blocked = f"party {source.code} still has {outstanding} container(s) out"
-        elif steps:
-            blocked = f"party {source.code} still has an open account"
-    return MergePreview(
-        source=source.code,
-        target=target.code,
-        moves=tuple(moves),
-        blocked=blocked,
-        clearance=tuple(steps.splitlines()),
-    )
-
-
-def merge_parties(
-    connection: sqlite3.Connection,
-    clock: Clock,
-    *,
-    actor: Actor,
-    source_reference: str,
-    target_reference: str,
-) -> Party:
-    """Fold one party record into another and leave the source closed.
-
-    Two records for one customer happen: a docket was keyed to "HSN" and the next one to
-    "HASSAN". Merging moves every row that names the source onto the target and then
-    deactivates the source, so its code still resolves on old paperwork.
-
-    The merge is refused while the source still holds anything - containers, pooled stock,
-    cash or a promise - because those have to be settled against the right record first,
-    and a merge is not the place to guess which one that is.
-    """
-    require_capability(actor, Capability.MANAGE_MASTER_DATA)
-    source = require_party(connection, source_reference)
-    target = require_party(connection, target_reference)
-    if source.id == target.id:
-        raise InputError(
-            "a party cannot be merged into itself",
-            code="party.merge_same",
-            party=source.code,
-        )
-    if not target.active:
-        raise RuleViolation(
-            f"party {target.code} is not active, so it cannot be the one that survives",
-            code="party.merge_target_inactive",
-            party=target.code,
-        )
-    outstanding = int(
-        connection.execute(
-            """
-            SELECT COALESCE(SUM(quantity_outstanding), 0)
-            FROM deposit_holdings WHERE party_id = ?
-            """,
-            (source.id,),
-        ).fetchone()[0]
-    )
-    pooled = int(
-        connection.execute(
-            "SELECT COALESCE(SUM(quantity), 0) FROM pool_balances WHERE party_id = ?",
-            (source.id,),
-        ).fetchone()[0]
-    )
-    cash = cash_held(connection, party_id=source.id)
-    promised = int(
-        connection.execute(
-            "SELECT COALESCE(SUM(quantity), 0) FROM reservations "
-            "WHERE party_id = ? AND status = 'open'",
-            (source.id,),
-        ).fetchone()[0]
-    )
-    steps = clearance(connection, source, cash)
-    if outstanding or pooled or cash or promised or steps:
-        raise RuleViolation(
-            f"party {source.code} still has {outstanding} container(s) out, {pooled} pooled, "
-            f"{promised} promised and {format_cents(cash)} of cash. Clear in order:\n{steps}",
-            code="party.merge_has_balance",
-            party=source.code,
-            containers=outstanding,
-            pooled=pooled,
-            promised=promised,
-            cash_cents=cash,
-        )
-    overlap = connection.execute(
-        """
-        SELECT 1 FROM party_rates AS a
-        JOIN party_rates AS b
-          ON b.party_id = :target
-         AND b.container_type_id = a.container_type_id
-         AND b.effective_from = a.effective_from
-        WHERE a.party_id = :source
-        LIMIT 1
-        """,
-        {"source": source.id, "target": target.id},
-    ).fetchone()
-    if overlap is not None:
-        raise RuleViolation(
-            f"both {source.code} and {target.code} have a price for the same type on the same "
-            "day; settle the price list first",
-            code="party.merge_rates_overlap",
-            party=source.code,
-        )
-    for table, column in _PARTY_COLUMNS:
-        connection.execute(
-            f"UPDATE {table} SET {column} = ? WHERE {column} = ?",
-            (target.id, source.id),
-        )
-    connection.execute("UPDATE parties SET active = 0 WHERE id = ?", (source.id,))
-    merged = require_party(connection, target.id)
-    audit.record(
-        connection,
-        clock,
-        actor=actor,
-        action="party.merge",
-        entity_type="party",
-        entity_id=target.id,
-        before={"source": source.payload(), "target": target.payload()},
-        after=merged.payload(),
-    )
-    return merged
 
 
 def rename_party(

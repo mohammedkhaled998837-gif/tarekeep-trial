@@ -34,7 +34,7 @@ the parser does not know is a promise the tool cannot keep.
 ## counts
 
 - `tarekeep counts` - Physical counts of pooled stock, and the variances they turn up.
-- `tarekeep counts cancel` - Cancel a closed count without posting it.
+- `tarekeep counts cancel` - Cancel an open or closed count without posting it.
 - `tarekeep counts close` - Freeze the variances once every line has been counted.
 - `tarekeep counts import` - Fill a count session from a CSV of type and counted quantity.
 - `tarekeep counts list` - Sessions that are not posted yet.

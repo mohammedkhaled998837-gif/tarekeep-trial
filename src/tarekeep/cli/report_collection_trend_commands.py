@@ -29,7 +29,7 @@ def collection_trend_report(
             format_cents(item.charged_cents),
             format_cents(item.collected_cents),
             format_cents(item.refunded_cents),
-            f"{item.rate:.0%}",
+            "-" if item.charged_cents < 0 else f"{item.rate:.0%}",
         )
         for item in found
     ]

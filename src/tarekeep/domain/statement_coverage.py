@@ -40,7 +40,8 @@ def uncovered_parties(
     """Customers who moved stock in the period and hold no statement covering it.
 
     A superseded statement still counts as covering the period: it was issued and then
-    replaced, and the replacement covers the same days.
+    replaced, and the replacement covers the same days. An account switched off since is
+    listed as well: it traded in the period, and ``statements generate`` still writes its page.
     """
     rows = connection.execute(
         """
@@ -50,7 +51,6 @@ def uncovered_parties(
         FROM parties AS p
         JOIN movements AS m ON m.from_party_id = p.id OR m.to_party_id = p.id
         WHERE m.occurred_on >= :since AND m.occurred_on <= :until
-          AND p.active = 1
           AND NOT EXISTS (
               SELECT 1 FROM statements AS s
               WHERE s.party_id = p.id

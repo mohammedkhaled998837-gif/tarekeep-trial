@@ -6,8 +6,7 @@ consumes the lots oldest first. It is idempotent by construction: a lot that
 has been consumed is no longer outstanding, so a second run on the same day
 finds nothing left to charge.
 
-A dry run writes the run record and nothing else, so an operator can see the
-exposure before committing to it.
+A dry run writes nothing, so an operator can see the exposure before committing to it.
 """
 
 from __future__ import annotations

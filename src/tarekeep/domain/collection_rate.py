@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
-from tarekeep.domain.movement_records import live_movement
+from tarekeep.domain.holding_queries import ISSUE_ENTRIES
 from tarekeep.domain.settlement_queries import live_collected, live_refunded
 
 
@@ -62,17 +62,18 @@ def collection_rate(
     """Read the deposit charged and the cash collected between two days.
 
     The charge is the deposit rate on each holding opened in the period, times the quantity
-    issued: that is what the ledger says the customer owes for what went out that day.
+    issued: that is what the ledger says the customer owes for what went out that day. An
+    issue of an earlier month put right in this one counts here with the difference alone.
 
     A customer counts as having paid when money they brought stayed with the depot: a receipt
     that was corrected afterwards did not, so the rate does not credit them with it.
     """
     charged, parties_charged = connection.execute(
         f"""
-        SELECT COALESCE(SUM(h.rate_cents * h.quantity_issued), 0), COUNT(DISTINCT h.party_id)
-        FROM deposit_holdings AS h JOIN movements AS m ON m.id = h.issue_movement_id
-        WHERE h.acquired_on >= ?1 AND h.acquired_on <= ?2
-          AND m.kind = 'issue' AND {live_movement("m", "?2")}
+        SELECT COALESCE(SUM(cents), 0), COALESCE(SUM(dockets > 0 OR cents > 0), 0) FROM (
+            SELECT SUM(value_cents) AS cents, SUM(issues) AS dockets FROM ({ISSUE_ENTRIES})
+            WHERE occurred_on >= ?1 AND occurred_on <= ?2 GROUP BY party_id
+        )
         """,
         (to_iso_date(since), to_iso_date(until)),
     ).fetchone()

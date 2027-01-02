@@ -12,6 +12,7 @@ from __future__ import annotations
 import sqlite3
 
 from tarekeep.domain.audit_invariants import Check
+from tarekeep.domain.statement_audit import transfer_sides
 
 
 def reversals_do_not_chain(connection: sqlite3.Connection) -> Check:
@@ -81,7 +82,8 @@ def transfers_move_between_two_parties(connection: sqlite3.Connection) -> Check:
 
     The tool refuses a transfer that names the same party on both sides, but a row written
     around it takes stock out and puts it back on the same balance: the movement is counted
-    twice in the day's traffic and the customer's holdings are rewritten for nothing.
+    twice in the day's traffic and the customer's holdings are rewritten for nothing. A
+    transfer between two records that were merged later moved stock when it was written.
     """
     rows = connection.execute(
         """
@@ -93,8 +95,11 @@ def transfers_move_between_two_parties(connection: sqlite3.Connection) -> Check:
         ORDER BY id
         """
     ).fetchall()
+    merged = transfer_sides(connection)
     failures = tuple(
-        f"{row['movement_id']} transfers from {row['from_party']} to itself" for row in rows
+        f"{row['movement_id']} transfers from {row['from_party']} to itself"
+        for row in rows
+        if row["movement_id"] not in merged
     )
     total = connection.execute("SELECT count(*) FROM movements WHERE kind = 'transfer'").fetchone()[
         0

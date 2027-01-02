@@ -112,7 +112,7 @@ def test_old_scrap_uses_inspection_first_in_date_order(clock: FixedClock) -> Non
             )
         assert pool_balances.total_on_site(db, type_id=keg.id) == 118
         before = list(db.execute("SELECT id,kind,quantity,occurred_on FROM movements ORDER BY id"))
-        assert apply_migrations(db, clock) == [31]
+        assert apply_migrations(db, clock) == [31, 32]
         assert apply_migrations(db, clock) == []
         assert (
             list(db.execute("SELECT id,kind,quantity,occurred_on FROM movements ORDER BY id"))

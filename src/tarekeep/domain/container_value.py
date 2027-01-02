@@ -56,7 +56,7 @@ class TypeValue:
 
 
 def container_values(connection: sqlite3.Connection, *, on: date) -> list[TypeValue]:
-    """Every active type holding stock on the day, worth the most first.
+    """Every type holding stock on the day, retired since or not, worth the most first.
 
     The counts and the price are both read on the day: a container bought last week was not
     part of the pool in June, and a price raised since is not the price June's stock carried.
@@ -68,7 +68,6 @@ def container_values(connection: sqlite3.Connection, *, on: date) -> list[TypeVa
                           WHERE r.container_type_id = t.id AND r.effective_from <= :on
                           ORDER BY r.effective_from DESC LIMIT 1), 0) AS rate_cents
         FROM container_types AS t
-        WHERE t.active = 1
         ORDER BY t.code
         """,
         {"on": to_iso_date(on)},

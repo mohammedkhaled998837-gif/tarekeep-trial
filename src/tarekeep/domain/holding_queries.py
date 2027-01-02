@@ -13,6 +13,7 @@ from typing import Any
 
 from tarekeep.clock import parse_iso_date, to_iso_date
 from tarekeep.domain.holding_types import Holding
+from tarekeep.domain.movement_records import CORRECTION_OF
 from tarekeep.domain.pooled_quarantine import inspection_stock
 from tarekeep.spec.enums import Tracking
 
@@ -246,3 +247,33 @@ def state_counts_as_of(connection: sqlite3.Connection, *, on: date) -> dict[str,
             {"as_of": on.isoformat()},
         )
     }
+
+
+def _entries(of: str) -> str:
+    """A movement on its own day, and with the opposite sign on the day it was undone."""
+    return (
+        f"(SELECT m.id, m.reference, m.occurred_on, 1 AS sign FROM movements AS m WHERE {of}"
+        " AND m.reverses_movement_id IS NULL"
+        " UNION ALL SELECT m.id, m.reference, undone.occurred_on, -1 FROM movements AS m"
+        f" JOIN movements AS undone ON undone.reverses_movement_id = m.id WHERE {of})"
+    )
+
+
+# What went out and what it charged, every correction on its own day with its own sign. A
+# docket cancelled, replaced or taken down in a later month takes its charge back there, and
+# the month it went out in keeps the figure it closed with, so the months always add up to
+# what is on the book. ``issues`` counts dockets: putting one right leaves the count alone.
+ISSUE_ENTRIES = f"""
+    SELECT e.occurred_on AS occurred_on, h.party_id AS party_id, h.type_id AS type_id,
+           e.sign * (COALESCE(e.reference, '') NOT LIKE '{CORRECTION_OF}%') AS issues,
+           e.sign * h.quantity_issued AS quantity,
+           e.sign * h.quantity_issued * h.rate_cents AS value_cents
+    FROM {_entries("m.kind = 'issue'")} AS e
+    JOIN deposit_holdings AS h ON h.issue_movement_id = e.id
+    UNION ALL
+    SELECT e.occurred_on, h.party_id, h.type_id, 0,
+           -e.sign * c.quantity, -e.sign * c.quantity * h.rate_cents
+    FROM {_entries(f"m.kind = 'return' AND m.reference LIKE '{CORRECTION_OF}%'")} AS e
+    JOIN holding_consumptions AS c ON c.movement_id = e.id
+    JOIN deposit_holdings AS h ON h.id = c.holding_id
+"""

@@ -26,6 +26,7 @@ def cap_column_matches_the_history(connection: sqlite3.Connection) -> Check:
                          SELECT MAX(x.effective_from) FROM party_deposit_limits AS x
                          WHERE x.party_id = p.id
                      )
+                   ORDER BY l.recorded_at DESC, l.id DESC LIMIT 1
                ) AS newest_cents,
                (
                    SELECT COUNT(*) FROM party_deposit_limits AS l WHERE l.party_id = p.id

@@ -124,50 +124,7 @@ def generate(
     statement = build(
         connection, party_id=party.id, period_start=period_start, period_end=period_end
     )
-    statement_id = next_identifier(connection, STATEMENT)
-    connection.execute(
-        """
-        INSERT INTO statements
-            (id, party_id, period_start, period_end, status, opening_value_cents,
-             issued_value_cents, refunded_value_cents, forfeited_value_cents,
-             closing_value_cents, generated_at, generated_by, superseded_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
-        """,
-        (
-            statement_id,
-            party.id,
-            to_iso_date(period_start),
-            to_iso_date(period_end),
-            ISSUED,
-            statement.opening_value_cents,
-            statement.issued_value_cents,
-            statement.refunded_value_cents,
-            statement.forfeited_value_cents,
-            statement.closing_value_cents,
-            to_timestamp(clock.now()),
-            actor.id,
-        ),
-    )
-    connection.executemany(
-        """
-        INSERT INTO statement_lines
-            (statement_id, position, movement_id, occurred_on, kind, type_id, quantity, value_cents)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        [
-            (
-                statement_id,
-                position,
-                line.movement_id,
-                to_iso_date(line.occurred_on),
-                line.kind.value,
-                line.type_id,
-                line.quantity,
-                line.value_cents,
-            )
-            for position, line in enumerate(statement.lines)
-        ],
-    )
+    statement_id = _store(connection, clock, actor=actor, statement=statement)
     audit.record(
         connection,
         clock,
@@ -253,7 +210,7 @@ def _require_supersedable(
     *,
     reason: str,
     require_stale: bool,
-) -> tuple[Statement, str]:
+) -> Statement:
     """The statement, if it can still be replaced: issued, and stale when asked."""
     previous = find(connection, statement_id)
     if require_stale and previous.id is not None:
@@ -282,20 +239,13 @@ def _require_supersedable(
             code="statement.missing_reason",
             statement=previous.id,
         )
-    return previous, str(previous.id)
+    return previous
 
 
-def _store_replacement(
-    connection: sqlite3.Connection,
-    clock: Clock,
-    *,
-    actor: Actor,
-    previous_id: str,
-    previous: Statement,
-    replacement: Statement,
-    reason: str,
+def _store(
+    connection: sqlite3.Connection, clock: Clock, *, actor: Actor, statement: Statement
 ) -> str:
-    """Write the replacement and its lines, mark the old one superseded, and sign it."""
+    """Write a statement that was built and its lines, and return its number."""
     statement_id = next_identifier(connection, STATEMENT)
     connection.execute(
         """
@@ -307,15 +257,15 @@ def _store_replacement(
         """,
         (
             statement_id,
-            previous.party_id,
-            to_iso_date(previous.period_start),
-            to_iso_date(previous.period_end),
+            statement.party_id,
+            to_iso_date(statement.period_start),
+            to_iso_date(statement.period_end),
             ISSUED,
-            replacement.opening_value_cents,
-            replacement.issued_value_cents,
-            replacement.refunded_value_cents,
-            replacement.forfeited_value_cents,
-            replacement.closing_value_cents,
+            statement.opening_value_cents,
+            statement.issued_value_cents,
+            statement.refunded_value_cents,
+            statement.forfeited_value_cents,
+            statement.closing_value_cents,
             to_timestamp(clock.now()),
             actor.id,
         ),
@@ -323,8 +273,7 @@ def _store_replacement(
     connection.executemany(
         """
         INSERT INTO statement_lines
-            (statement_id, position, movement_id, occurred_on, kind, type_id, quantity,
-             value_cents)
+            (statement_id, position, movement_id, occurred_on, kind, type_id, quantity, value_cents)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
@@ -338,29 +287,38 @@ def _store_replacement(
                 line.quantity,
                 line.value_cents,
             )
-            for position, line in enumerate(replacement.lines)
+            for position, line in enumerate(statement.lines)
         ],
     )
-    connection.execute(
-        "UPDATE statements SET status = ?, superseded_by = ? WHERE id = ?",
-        (SUPERSEDED, statement_id, previous_id),
-    )
-    audit.record(
-        connection,
-        clock,
-        actor=actor,
-        action="statement.supersede",
-        entity_type="statement",
-        entity_id=previous_id,
-        before={"status": previous.status, "closing_value_cents": previous.closing_value_cents},
-        after={
-            "status": SUPERSEDED,
-            "superseded_by": statement_id,
-            "closing_value_cents": replacement.closing_value_cents,
-            "reason": reason.strip(),
-        },
-    )
     return statement_id
+
+
+def _pages_it_replaces(
+    connection: sqlite3.Connection, previous: Statement
+) -> tuple[Statement, tuple[Statement, ...]]:
+    """The corrected page, and every live page it takes the place of.
+
+    A customer merged from two records can hold two pages for the same days. The corrected
+    one is built from the whole account, so it replaces both: next to either of them it
+    would charge the same stock twice.
+    """
+    start, end = previous.period_start, previous.period_end
+    while True:
+        rows = connection.execute(
+            """
+            SELECT id FROM statements
+            WHERE party_id = ? AND status = ? AND period_start <= ? AND period_end >= ?
+            ORDER BY id
+            """,
+            (previous.party_id, ISSUED, to_iso_date(end), to_iso_date(start)),
+        ).fetchall()
+        pages = tuple(find(connection, str(row["id"])) for row in rows)
+        reach = min(page.period_start for page in pages), max(page.period_end for page in pages)
+        if reach == (start, end):
+            break
+        start, end = reach
+    replacement = build(connection, party_id=previous.party_id, period_start=start, period_end=end)
+    return replacement, pages
 
 
 def preview_supersede(
@@ -375,15 +333,10 @@ def preview_supersede(
     the corrected figures first. Nothing is written: the same checks run, the same
     period is rebuilt, and the row is thrown away.
     """
-    previous, _ = _require_supersedable(
+    previous = _require_supersedable(
         connection, statement_id, reason="preview", require_stale=require_stale
     )
-    return build(
-        connection,
-        party_id=previous.party_id,
-        period_start=previous.period_start,
-        period_end=previous.period_end,
-    )
+    return _pages_it_replaces(connection, previous)[0]
 
 
 def supersede(
@@ -402,24 +355,31 @@ def supersede(
     the same period and the current ledger.
     """
     require_capability(actor, Capability.GENERATE_STATEMENT)
-    previous, previous_id = _require_supersedable(
+    previous = _require_supersedable(
         connection, statement_id, reason=reason, require_stale=require_stale
     )
-    replacement = build(
-        connection,
-        party_id=previous.party_id,
-        period_start=previous.period_start,
-        period_end=previous.period_end,
-    )
-    new_id = _store_replacement(
-        connection,
-        clock,
-        actor=actor,
-        previous_id=previous_id,
-        previous=previous,
-        replacement=replacement,
-        reason=reason,
-    )
+    replacement, pages = _pages_it_replaces(connection, previous)
+    new_id = _store(connection, clock, actor=actor, statement=replacement)
+    for page in pages:
+        connection.execute(
+            "UPDATE statements SET status = ?, superseded_by = ? WHERE id = ?",
+            (SUPERSEDED, new_id, page.id),
+        )
+        audit.record(
+            connection,
+            clock,
+            actor=actor,
+            action="statement.supersede",
+            entity_type="statement",
+            entity_id=str(page.id),
+            before={"status": page.status, "closing_value_cents": page.closing_value_cents},
+            after={
+                "status": SUPERSEDED,
+                "superseded_by": new_id,
+                "closing_value_cents": replacement.closing_value_cents,
+                "reason": reason.strip(),
+            },
+        )
     return find(connection, new_id)
 
 

@@ -132,10 +132,15 @@ def holdings_match_consumptions(connection: sqlite3.Connection) -> Check:
 
 
 def settlements_do_not_overdraw(connection: sqlite3.Connection) -> Check:
-    """No party has been handed back more deposit cash than it paid in."""
+    """No party has been handed back more deposit cash than it paid in.
+
+    Only the two streams of cash are compared. A deposit lost with the stock takes the
+    account below zero after a refund that was right on its day: the customer owes it, and
+    ``reports collection-run`` lists it. That is a debt, not a fault in the book.
+    """
     rows = connection.execute(
         f"""
-        SELECT p.code AS party_code, s.held, s.refunded
+        SELECT p.code AS party_code, s.collected, s.refunded
         FROM parties AS p
         JOIN ({CASH_BALANCES}) AS s ON s.party_id = p.id
         ORDER BY p.code
@@ -143,10 +148,10 @@ def settlements_do_not_overdraw(connection: sqlite3.Connection) -> Check:
         {"on": None},
     ).fetchall()
     failures = [
-        f"{row['party_code']}: {format_cents(row['held'])} held, "
-        "so a refund went past what was paid in"
+        f"{row['party_code']}: {format_cents(row['refunded'])} handed back against "
+        f"{format_cents(row['collected'])} collected, so a refund went past what was paid in"
         for row in rows
-        if int(row["held"]) < 0 and int(row["refunded"]) > 0
+        if int(row["refunded"]) > int(row["collected"])
     ]
     return Check(
         name="settlements_do_not_overdraw",

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import click
 
 from tarekeep.cli.context import AppContext
@@ -23,6 +25,18 @@ from tarekeep.money import format_cents, parse_cents
 @click.group()
 def reports() -> None:
     """What the pool is worth and where it is."""
+
+
+def _party_codes(connection: sqlite3.Connection) -> dict[str, str]:
+    """The code behind every id, for a past day that may name an account since closed."""
+    return {party.id: party.code for party in list_parties(connection, include_inactive=True)}
+
+
+def _tagged(connection: sqlite3.Connection, tag: str | None) -> set[str] | None:
+    """Everybody carrying a label, closed accounts too, or nothing to narrow by."""
+    if tag is None or not tag.strip():
+        return None
+    return {party.id for party in list_parties(connection, tag=tag, include_inactive=True)}
 
 
 @reports.command("exposure")
@@ -53,7 +67,7 @@ def exposure(
     connection = context.database.connection
     type_id = None if type_reference is None else require_type(connection, type_reference).id
     if as_of_text is not None:
-        _exposure_on(context, as_of_text, party_reference, type_id, out_path)
+        _exposure_on(context, as_of_text, party_reference, type_id, out_path, tag=tag)
         return
     if by == "type":
         _exposure_by_type(
@@ -108,13 +122,16 @@ def _exposure_on(
     party_reference: str | None,
     type_id: str | None,
     out_path: str | None,
+    *,
+    tag: str | None,
 ) -> None:
     """The exposure as it stood on a day: the same figure a closed month reported."""
     connection = context.database.connection
     on = day_or_today(context, as_of_text, field="as-of")
     only_party = None if party_reference is None else require_party(connection, party_reference)
-    parties = {party.id: party.code for party in list_parties(connection)}
-    types = {container_type.id: container_type.code for container_type in list_types(connection)}
+    tagged = _tagged(connection, tag)
+    parties = _party_codes(connection)
+    types = {kind.id: kind.code for kind in list_types(connection, include_inactive=True)}
     rows = []
     total = 0
     for (party_id, held_type), (quantity, value) in sorted(
@@ -123,6 +140,8 @@ def _exposure_on(
         if only_party is not None and party_id != only_party.id:
             continue
         if type_id is not None and held_type != type_id:
+            continue
+        if tagged is not None and party_id not in tagged:
             continue
         total += value
         rows.append(
@@ -217,18 +236,14 @@ def liability(
     connection = context.database.connection
     on = day_or_today(context, as_of_text, field="as-of")
     only_party = None if party_reference is None else require_party(connection, party_reference)
-    tagged = (
-        {party.id for party in list_parties(connection, tag=tag)}
-        if tag is not None and tag.strip()
-        else None
-    )
+    tagged = _tagged(connection, tag)
     totals = {
         key: value
         for key, value in liability_as_of(connection, on=on).items()
         if (only_party is None or key[0] == only_party.id) and (tagged is None or key[0] in tagged)
     }
-    parties = {party.id: party.code for party in list_parties(connection)}
-    types = {container_type.id: container_type.code for container_type in list_types(connection)}
+    parties = _party_codes(connection)
+    types = {kind.id: kind.code for kind in list_types(connection, include_inactive=True)}
     rows = [
         (
             parties.get(party_id, party_id),
@@ -294,7 +309,7 @@ def revaluation(
     holding = revalue_holding(
         connection, type_id=container_type.id, new_rate_cents=new_rate_cents, on=on
     )
-    parties = {party.id: party.code for party in list_parties(connection)}
+    parties = _party_codes(connection)
     rows = [
         (
             parties.get(line.party_id, line.party_id),

@@ -12,9 +12,8 @@ from tarekeep.cli.output import Report, emit, table
 from tarekeep.cli.party_commands import parties
 from tarekeep.clock import parse_iso_date
 from tarekeep.domain import settlements
-from tarekeep.domain.payout_runs import pay_out, reverse_run
+from tarekeep.domain.payout_runs import pay_out, rehearse, reverse_run
 from tarekeep.domain.payout_runs import runs as payout_runs
-from tarekeep.domain.refunds import refunds
 from tarekeep.money import format_cents, parse_cents
 
 
@@ -48,9 +47,11 @@ def pay_out_command(
     signer = context.signed_in()
     min_cents = parse_cents(min_text, field="min")
     on = context.clock.now().date() if on_text is None else parse_iso_date(on_text, field="on")
-    connection = context.database.connection
     if dry_run:
-        payout = refunds(connection, on=on, min_cents=min_cents)
+        with context.database.transaction() as trial:
+            payout = rehearse(
+                trial, context.clock, actor=signer, on=on, min_cents=min_cents, method=method
+            )
         rows = [(line.party_code, format_cents(line.refundable_cents)) for line in payout.lines]
         lines = list(table(("CODE", "REFUND"), rows))
         if not rows:

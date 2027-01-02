@@ -141,7 +141,7 @@ the customer still owes. Record the payment with `parties settle --collected`.
   Use `--allow-duplicate` only for genuinely separate payments or dockets.
   A manual advance against stock still out requires a written `--note`.
 - If a docket changed the balance during a count, a second signer can use
-  `counts cancel` with the closed count ID and `--reason`, then start a fresh count.
+  `counts cancel` with the count ID and `--reason`, then start a fresh count.
   `parties show` lists the commands to clear the account in order. After confirming
   the returns and payments, use `statements close` with the open statement ID
   and `--reason` to clear it without creating a receipt.

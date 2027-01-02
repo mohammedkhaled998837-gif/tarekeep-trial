@@ -43,18 +43,26 @@ def collection_run_report(context: AppContext, over_days: int, out_path: str | N
         )
         for item in found
     ]
+    closing = [
+        f"{len(found)} customer(s) to collect from, "
+        f"{format_cents(sum(item.gap_cents for item in found))} in total"
+        if found
+        else "nobody owes deposit today"
+    ]
+    # A payment is refused for an account that is switched off, so say what comes first.
+    closing.extend(
+        f"{item.party_code} is switched off: parties activate {item.party_code} "
+        "before the payment is booked"
+        for item in found
+        if not item.active
+    )
     finish_report(
         context,
         rows=rows,
         out_path=out_path,
         headers=("PARTY", "NAME", "OWED", "PAID", "GAP", "LAST PAID", "DAYS", "REACH"),
         csv_headers=("party", "name", "owed", "paid", "gap", "last_paid", "days", "reach"),
-        closing=(
-            f"{len(found)} customer(s) to collect from, "
-            f"{format_cents(sum(item.gap_cents for item in found))} in total"
-            if found
-            else "nobody owes deposit today",
-        ),
+        closing=closing,
         payload={
             "parties": [item.payload() for item in found],
             "count": len(found),

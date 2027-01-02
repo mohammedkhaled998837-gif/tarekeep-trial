@@ -95,7 +95,10 @@ def opening_value(connection: sqlite3.Connection, *, party_id: str, before: date
 def period_lines(
     connection: sqlite3.Connection, *, party_id: str, period_start: date, period_end: date
 ) -> tuple[LedgerLine, ...]:
-    """Every movement that touched a party in a period, with the money it moved."""
+    """Every movement that touched a party in a period, with the money it moved.
+
+    A transfer between two records that are one customer by now moved no money for it.
+    """
     rows = connection.execute(
         """
         WITH issued AS (
@@ -118,6 +121,7 @@ def period_lines(
         LEFT JOIN issued ON issued.movement_id = m.id
         LEFT JOIN consumed ON consumed.movement_id = m.id
         WHERE (m.from_party_id = :party_id OR m.to_party_id = :party_id)
+          AND m.from_party_id IS NOT m.to_party_id
           AND m.occurred_on >= :period_start AND m.occurred_on <= :period_end
         ORDER BY m.occurred_on, m.id
         """,

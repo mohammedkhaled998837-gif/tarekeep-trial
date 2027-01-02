@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
-from tarekeep.domain.movement_records import live_movement
+from tarekeep.domain.movement_records import came_back
 
 
 @dataclass(frozen=True)
@@ -52,7 +52,7 @@ def return_lag_months(
         FROM movements AS m
         JOIN holding_consumptions AS hc ON hc.movement_id = m.id
         JOIN deposit_holdings AS h ON h.id = hc.holding_id
-        WHERE m.kind = 'return' AND {live_movement("m", ":until")}
+        WHERE {came_back("m", ":until")}
           AND m.occurred_on >= :since
           AND m.occurred_on <= :until
         GROUP BY month

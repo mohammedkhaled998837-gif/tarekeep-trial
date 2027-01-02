@@ -37,7 +37,8 @@ def serial_holders(connection: sqlite3.Connection) -> tuple[SerialHolder, ...]:
 
     The value beside the count is what the open lots for that party and type carry: the
     serials say what is out, the lots say what it is worth, and the two are read together
-    because a serial the yard cannot find is still a deposit somebody owes.
+    because a serial the yard cannot find is still a deposit somebody owes. A serial written
+    off as lost keeps the name of its last holder, and it is not out with anybody.
     """
     rows = connection.execute(
         """
@@ -50,7 +51,7 @@ def serial_holders(connection: sqlite3.Connection) -> tuple[SerialHolder, ...]:
         FROM containers AS c
         JOIN parties AS p ON p.id = c.holder_party_id
         JOIN container_types AS t ON t.id = c.type_id
-        WHERE c.retired_on IS NULL AND c.holder_party_id IS NOT NULL
+        WHERE c.state IN ('issued', 'in_transit') AND c.holder_party_id IS NOT NULL
         GROUP BY p.id, t.id
         ORDER BY COUNT(*) DESC, p.code, t.code
         """

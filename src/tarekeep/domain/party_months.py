@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
-from tarekeep.domain.movement_records import live_movement
+from tarekeep.domain.holding_queries import ISSUE_ENTRIES
 from tarekeep.domain.settlement_queries import live_collected
 
 
@@ -60,26 +60,14 @@ def party_months(
 
     Only issues count. A transfer moves a deposit between two parties without charging
     a new one, and counting it would show a customer growing on a day they only took
-    over someone else's stock.
+    over someone else's stock. An issue of an earlier month put right later counts in the
+    month of the correction, with the difference.
     """
     rows = connection.execute(
         f"""
         WITH charged AS (
-            SELECT m.id AS movement_id,
-                   substr(m.occurred_on, 1, 7) AS month,
-                   m.to_party_id AS party_id,
-                   m.quantity AS quantity,
-                   COALESCE((
-                       SELECT SUM(h.quantity_issued * h.rate_cents)
-                       FROM deposit_holdings AS h
-                       WHERE h.issue_movement_id = m.id
-                   ), 0) AS value_cents
-            FROM movements AS m
-            WHERE {live_movement("m", ":until")}
-              AND m.kind = 'issue'
-              AND m.to_party_id IS NOT NULL
-              AND m.occurred_on >= :since
-              AND m.occurred_on <= :until
+            SELECT substr(occurred_on, 1, 7) AS month, * FROM ({ISSUE_ENTRIES})
+            WHERE occurred_on >= :since AND occurred_on <= :until
         )
         , paid AS (
             SELECT substr(s.occurred_on, 1, 7) AS month,
@@ -91,7 +79,7 @@ def party_months(
               AND s.occurred_on <= :until
             GROUP BY month, s.party_id
         )
-        SELECT c.month, p.code, p.name, COUNT(*) AS issues,
+        SELECT c.month, p.code, p.name, SUM(c.issues) AS issues,
                COALESCE(SUM(c.quantity), 0) AS quantity,
                COALESCE(SUM(c.value_cents), 0) AS value_cents,
                COALESCE(MAX(paid.collected_cents), 0) AS collected_cents
@@ -100,6 +88,7 @@ def party_months(
         LEFT JOIN paid ON paid.party_id = c.party_id AND paid.month = c.month
         WHERE :party_id IS NULL OR c.party_id = :party_id
         GROUP BY c.month, p.id
+        HAVING SUM(c.issues) != 0 OR SUM(c.quantity) != 0
         ORDER BY c.month DESC, value_cents DESC, p.code
         """,
         {

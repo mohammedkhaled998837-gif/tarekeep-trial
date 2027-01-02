@@ -54,6 +54,16 @@ def receipt_note(connection: sqlite3.Connection, *, settlement_id: str) -> tuple
             f"{settlement_id} corrects {row[8]}. Use parties settlements {row[1]} --corrections.",
             code="settlement.correction",
         )
+    undone = connection.execute(
+        "SELECT id, occurred_on FROM settlements WHERE reverses_settlement_id = ?", (row[0],)
+    ).fetchone()
+    if undone is not None:
+        raise InputError(
+            f"{row[0]} was taken back by {undone[0]} on {undone[1]}, so there is no receipt to "
+            f"print. Use parties settlements {row[1]} --corrections.",
+            code="settlement.taken_back",
+            settlement=settlement_id,
+        )
     held = connection.execute(
         f"""
         SELECT COALESCE(SUM(CASE WHEN kind = 'collected' THEN amount_cents ELSE 0 END), 0)

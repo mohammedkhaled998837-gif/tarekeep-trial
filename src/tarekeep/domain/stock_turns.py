@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
-from tarekeep.domain.holding_queries import pool_on_site_as_of
-from tarekeep.domain.movement_records import live_movement
+from tarekeep.domain.holding_queries import ISSUE_ENTRIES, pool_on_site_as_of
+from tarekeep.store.sql import active_on
 
 
 @dataclass(frozen=True)
@@ -51,12 +51,11 @@ def stock_turns(connection: sqlite3.Connection, *, since: date, until: date) -> 
     rows = connection.execute(
         f"""
         SELECT t.id, t.code, t.name,
-               COALESCE((SELECT SUM(m.quantity) FROM movements AS m
-                         WHERE m.type_id = t.id AND m.kind = 'issue'
-                           AND {live_movement("m", ":until")}
-                           AND m.occurred_on >= :since AND m.occurred_on <= :until), 0)
+               COALESCE((SELECT SUM(quantity) FROM ({ISSUE_ENTRIES})
+                         WHERE type_id = t.id
+                           AND occurred_on >= :since AND occurred_on <= :until), 0),
+               {active_on("t", ":until")}
         FROM container_types AS t
-        WHERE t.active = 1
         ORDER BY t.code
         """,
         {"since": to_iso_date(since), "until": to_iso_date(until)},
@@ -70,6 +69,8 @@ def stock_turns(connection: sqlite3.Connection, *, since: date, until: date) -> 
             on_site=on_site.get(str(row[0]), 0),
         )
         for row in rows
+        # A type retired by then still counts for what it did or held in the period.
+        if row[4] or row[3] or on_site.get(str(row[0]))
     ]
     out.sort(key=lambda item: (-item.turns, item.type_code))
     return tuple(out)

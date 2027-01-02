@@ -46,11 +46,19 @@ class SupersededStatement:
 
 
 def superseded_statements(connection: sqlite3.Connection) -> tuple[SupersededStatement, ...]:
-    """Every replaced statement with the figure it carried before and after."""
+    """Every replaced statement with the figure it carried before and after.
+
+    One page can replace both pages of a merged customer. Its figure stands against the
+    first of them and the other one is left with nothing, so the change adds up once.
+    """
     rows = connection.execute(
         """
         SELECT old.id, new.id, p.code, p.name, old.period_start, old.period_end,
-               old.closing_value_cents, new.closing_value_cents
+               old.closing_value_cents,
+               CASE WHEN EXISTS (
+                   SELECT 1 FROM statements AS other
+                   WHERE other.superseded_by = old.superseded_by AND other.id < old.id
+               ) THEN 0 ELSE new.closing_value_cents END
         FROM statements AS old
         JOIN statements AS new ON new.id = old.superseded_by
         JOIN parties AS p ON p.id = old.party_id

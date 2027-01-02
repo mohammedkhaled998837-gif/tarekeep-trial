@@ -127,8 +127,8 @@ documented in the README; this page is about when to run which one.
   the question is about one depot.
 - `movements list --over-cap` lists only the issues that were let past a cap, which is the
   list to take into a credit review.
-- `types rates --out rates.csv` and `parties limits --out caps.csv` hand the two histories to
-  whoever asks for them without anyone retyping a price.
+- `types rates CRATE --out rates.csv` and `parties limits ACME --out caps.csv` hand the two
+  histories to whoever asks for them without anyone retyping a price.
 - `movements list --corrected` shows only the corrections, which is the list a supervisor
   reads before signing off a shift.
 - `movements list --actor NAME --kind issue` reviews one person's entries of one
@@ -257,11 +257,14 @@ documented in the README; this page is about when to run which one.
   of date, which is the work list after a month was reopened.
 - If a statement is wrong, `statements supersede ID --reason "..."`: the original
   stays on record as superseded and the replacement carries the current ledger.
+- `parties merge DUPLICATE KEEP --dry-run`, then `--confirm`, when one customer was
+  entered twice. The statements of both stay valid, each for the stock its own record
+  had; the first correction afterwards replaces them with one page for the customer.
 
 ## Quarterly (or per the operator's terms)
 
 - `reports aged-loss --as-of DATE` to preview what the write-off window would
-  charge. Nothing is written except the run record.
+  charge. The preview writes nothing.
 - `reports aged-loss --as-of DATE --apply` once the preview is accepted. A second
   run on the same day finds nothing, because the lots are already consumed.
 - `reports set aged_loss.days 90` changes the window; it applies to the next run.
@@ -300,8 +303,10 @@ documented in the README; this page is about when to run which one.
   import-movements FILE` for the history the spreadsheet holds. Only intake,
   issue and return are imported: a loss or a transfer is a decision someone made,
   not a line to copy. Every import reports the
-  line number of a row it refused and keeps the rows it accepted, so a file is
-  never half-applied without a record of which half.
+  line number of each row it refused, and a file with a refused row writes
+  nothing: correct those lines and import the whole file again.
+- A movement file that was already imported is refused row by row. Only when a row
+  really is a second movement, pass `--allow-duplicate`.
 - `--dry-run` on any import validates the file and writes nothing.
 
 ## Physical counts

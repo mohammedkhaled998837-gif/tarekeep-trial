@@ -76,6 +76,22 @@ def movement_value_cents(alias: str = "m") -> str:
     )
 
 
+def active_on(alias: str, day: str = ":on") -> str:
+    """SQL for whether a party or a type was in use at the end of a day.
+
+    The row only knows today. The audit trail knows each switch, so the first one after
+    the day says what stood before it; with none after it, the row itself is the answer.
+    """
+    return (
+        "COALESCE("
+        "(SELECT json_extract(e.before_json, '$.active') FROM audit_events AS e"
+        f" WHERE e.entity_type IN ('party', 'container_type') AND e.entity_id = {alias}.id"
+        " AND e.action IN ('party.activate', 'party.deactivate', 'type.activate', 'type.retire')"
+        f" AND substr(e.at, 1, 10) > {day}"
+        f" ORDER BY e.position LIMIT 1), {alias}.active) = 1"
+    )
+
+
 def require_identifier(name: str, allowed: frozenset[str]) -> str:
     """Return ``name`` if it is in the closed allowlist, else refuse it."""
     if name not in allowed:

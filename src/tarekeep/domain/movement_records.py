@@ -99,17 +99,21 @@ def insert(
     over_cap_note: str | None = None,
     over_cap_by: str | None = None,
     reverses_movement_id: str | None = None,
+    takes_less: bool = False,
 ) -> Movement:
     """Write the movement row and sign it.
 
     A movement records something that happened, so it cannot be dated after today:
     a return dated next month would already have moved the liability while no
     statement for any month yet written could show it.
+
+    An issue that replaces a larger one ``takes_less``: it gives stock back to the yard, so
+    the promises to others have nothing to object to.
     """
     periods.require_open(connection, occurred_on)
     periods.require_not_future(clock, occurred_on, code="movement.in_future", subject="movement")
     over_promise = clean_text(over_promise, field="over-promise reason", limit=MAX_NOTE_LENGTH)
-    if kind is MovementKind.ISSUE and to_party_id and not reverses_movement_id:
+    if kind is MovementKind.ISSUE and to_party_id and not (reverses_movement_id or takes_less):
         protect_promises(
             connection,
             actor=actor,
@@ -470,4 +474,20 @@ def live_movement(alias: str, through: str = "NULL") -> str:
         f"SELECT r.reverses_movement_id FROM movements AS r"
         f" WHERE r.reverses_movement_id IS NOT NULL"
         f" AND ({through} IS NULL OR r.occurred_on <= {through}))"
+    )
+
+
+# The reference a booked difference carries, so every read can tell it from a visit.
+CORRECTION_OF = "correction of "
+
+
+def came_back(alias: str, through: str = "NULL") -> str:
+    """The SQL that says a return stands and brought stock back.
+
+    Taking an issue down by a few is booked as a return of the difference. It puts the
+    docket right; nobody brought anything back.
+    """
+    return (
+        f"{alias}.kind = 'return' AND {live_movement(alias, through)}"
+        f" AND COALESCE({alias}.reference, '') NOT LIKE '{CORRECTION_OF}%'"
     )

@@ -97,10 +97,10 @@ def close_command(context: AppContext, session_id: str) -> None:
 
 @count_group.command("cancel")
 @click.argument("session_id")
-@click.option("--reason", required=True, help="Why the frozen count cannot be posted.")
+@click.option("--reason", required=True, help="Why the count is not worth posting.")
 @click.pass_obj
 def cancel(context: AppContext, session_id: str, reason: str) -> None:
-    """Cancel a closed count without posting it. A second signer is required."""
+    """Cancel an open or closed count without posting it. A second signer is required."""
     with context.signed_transaction() as (connection, signer):
         session = count_posting.cancel(
             connection, context.clock, actor=signer, session_id=session_id, reason=reason

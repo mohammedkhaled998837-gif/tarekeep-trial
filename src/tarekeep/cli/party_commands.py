@@ -25,8 +25,9 @@ from tarekeep.domain.parties import (
     set_active,
     set_contact,
 )
-from tarekeep.domain.party_admin import clearance, preview_merge
+from tarekeep.domain.party_admin import clearance
 from tarekeep.domain.party_limits import limit_history
+from tarekeep.domain.party_merge import preview_merge
 from tarekeep.errors import InputError
 from tarekeep.money import format_cents
 from tarekeep.spec.enums import PartyRole, choice_list, parse_choice

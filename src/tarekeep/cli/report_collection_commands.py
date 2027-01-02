@@ -21,6 +21,9 @@ def collection_rate_report(context: AppContext, since_text: str, until_text: str
     """Deposit charged over a period against the cash that came in over it."""
     since, until = report_period(context, since_text, until_text)
     reading = collection_rate(context.database.connection, since=since, until=until)
+    covered = f"{reading.rate * 100:.1f}% of the period's charge"
+    if reading.charged_cents < 0:
+        covered = "no new charge; corrections of earlier dockets took some back"
     lines = [
         f"charged    {format_cents(reading.charged_cents)} "
         f"over {reading.parties_charged} customer(s)",
@@ -28,7 +31,7 @@ def collection_rate_report(context: AppContext, since_text: str, until_text: str
         f"from {reading.parties_paid} customer(s)",
         f"refunded   {format_cents(reading.refunded_cents)}",
         f"net        {format_cents(reading.net_collected_cents)}",
-        f"covered    {reading.rate * 100:.1f}% of the period's charge",
+        f"covered    {covered}",
     ]
     emit(
         Report(payload={"collection": reading.payload()}, lines=tuple(lines)),

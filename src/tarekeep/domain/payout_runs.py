@@ -6,23 +6,24 @@ writes one refund per party, all carrying the run's identifier, so the record an
 opens first and every refund joins it in the same transaction: a run with half its
 payments written is a run nobody can tell from one that was never finished.
 
-A party that has already been paid inside the run is refused by the database, and a
-party whose position has moved since the list was read is refunded what it is owed now,
-not what the list said - the ledger is the source, and the list was only a reading of it.
+A party that has already been paid inside the run is refused by the database, and a run
+dated earlier pays only what was due on that day and is still due now: stock the customer
+took since is carried by the same money.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 from tarekeep.clock import Clock, to_iso_date, to_timestamp
 from tarekeep.domain import audit, settlements
 from tarekeep.domain.permissions import require_capability
 from tarekeep.domain.refunds import RefundLine, refunds
+from tarekeep.domain.settlement_queries import live_settlement
 from tarekeep.domain.settlements import REFUNDED, record
-from tarekeep.errors import NotFoundError
+from tarekeep.errors import NotFoundError, RuleViolation
 from tarekeep.identifiers import PAYOUT_RUN
 from tarekeep.spec.enums import Capability
 from tarekeep.spec.models import Actor
@@ -47,6 +48,36 @@ class PayoutRun:
         return len(self.lines)
 
 
+def _due(connection: sqlite3.Connection, *, on: date, min_cents: int) -> list[RefundLine]:
+    """What a run dated ``on`` may pay: due on that day, and not used up since."""
+    now = {
+        line.party_code: line.refundable_cents for line in refunds(connection, on=date.max).lines
+    }
+    due = [
+        replace(line, refundable_cents=min(line.refundable_cents, now.get(line.party_code, 0)))
+        for line in refunds(connection, on=on).lines
+    ]
+    return [line for line in due if line.refundable_cents >= max(min_cents, 1)]
+
+
+def rehearse(
+    connection: sqlite3.Connection,
+    clock: Clock,
+    *,
+    actor: Actor,
+    on: date,
+    min_cents: int = 0,
+    method: str | None = None,
+) -> PayoutRun:
+    """The run as it would be paid, refusals included, with nothing written."""
+    connection.execute("SAVEPOINT payout_rehearsal")
+    try:
+        return pay_out(connection, clock, actor=actor, on=on, min_cents=min_cents, method=method)
+    finally:
+        connection.execute("ROLLBACK TO SAVEPOINT payout_rehearsal")
+        connection.execute("RELEASE SAVEPOINT payout_rehearsal")
+
+
 def pay_out(
     connection: sqlite3.Connection,
     clock: Clock,
@@ -59,8 +90,8 @@ def pay_out(
 ) -> PayoutRun:
     """Pay every party ahead on cash, as one run dated ``on``."""
     require_capability(actor, Capability.RECORD_MOVEMENT)
-    payout = refunds(connection, on=on, min_cents=min_cents)
-    if not payout.lines:
+    due = _due(connection, on=on, min_cents=min_cents)
+    if not due:
         return PayoutRun(id="", opened_on=on, note=note, lines=())
     run_id = next_identifier(connection, PAYOUT_RUN)
     connection.execute(
@@ -71,7 +102,7 @@ def pay_out(
         (run_id, to_iso_date(on), note, to_timestamp(clock.now()), actor.id),
     )
     paid: list[RefundLine] = []
-    for line in payout.lines:
+    for line in due:
         record(
             connection,
             clock,
@@ -117,7 +148,8 @@ def reverse_run(
     A run is paid from a list, and a list can be wrong: the wrong month, a customer paid
     twice, a batch that should have waited. Correcting them one at a time means the run
     stops being a single fact, so the reversal is a run of its own - every refund in it is
-    corrected with the reason, and the cash position goes back to where it was.
+    corrected with the reason, and the cash position goes back to where it was. A refund
+    that was already taken back on its own is left alone.
     """
     require_capability(actor, Capability.RECORD_MOVEMENT)
     rows = connection.execute(
@@ -129,8 +161,19 @@ def reverse_run(
             code="payout_run.not_found",
             payout_run_id=run_id,
         )
+    standing = connection.execute(
+        f"SELECT id FROM settlements AS s WHERE payout_run_id = ? AND {live_settlement('s')} "
+        "ORDER BY id",
+        (run_id,),
+    ).fetchall()
+    if not standing:
+        raise RuleViolation(
+            f"every refund of {run_id} was already taken back",
+            code="payout_run.already_reversed",
+            payout_run_id=run_id,
+        )
     reversed_cents = 0
-    for row in rows:
+    for row in standing:
         correction = settlements.reverse(
             connection,
             clock,
@@ -147,7 +190,7 @@ def reverse_run(
         action="payout.reversed",
         entity_type="payout_run",
         entity_id=run_id,
-        after={"refunds": len(rows), "reversed_cents": reversed_cents, "reason": reason},
+        after={"refunds": len(standing), "reversed_cents": reversed_cents, "reason": reason},
     )
     return run_id, reversed_cents
 

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
-from tarekeep.domain.movement_records import live_movement
+from tarekeep.domain.holding_queries import ISSUE_ENTRIES
 
 
 @dataclass(frozen=True)
@@ -49,33 +49,23 @@ def type_months(
     """Deposit charged per type per month, the newest month first.
 
     Only issues count: a transfer moves a deposit between two parties without charging a
-    new one, and a count variance corrects a balance rather than selling anything.
+    new one, and a count variance corrects a balance rather than selling anything. An
+    issue of an earlier month put right later counts in the month of the correction.
     """
     rows = connection.execute(
         f"""
         WITH charged AS (
-            SELECT m.id AS movement_id,
-                   substr(m.occurred_on, 1, 7) AS month,
-                   m.type_id AS type_id,
-                   m.quantity AS quantity,
-                   COALESCE((
-                       SELECT SUM(h.quantity_issued * h.rate_cents)
-                       FROM deposit_holdings AS h
-                       WHERE h.issue_movement_id = m.id
-                   ), 0) AS value_cents
-            FROM movements AS m
-            WHERE m.kind = 'issue' AND {live_movement("m", ":until")}
-              AND m.to_party_id IS NOT NULL
-              AND m.occurred_on >= :since
-              AND m.occurred_on <= :until
+            SELECT substr(occurred_on, 1, 7) AS month, * FROM ({ISSUE_ENTRIES})
+            WHERE occurred_on >= :since AND occurred_on <= :until
         )
-        SELECT c.month, t.code, t.name, COUNT(*) AS issues,
+        SELECT c.month, t.code, t.name, SUM(c.issues) AS issues,
                COALESCE(SUM(c.quantity), 0) AS quantity,
                COALESCE(SUM(c.value_cents), 0) AS value_cents
         FROM charged AS c
         JOIN container_types AS t ON t.id = c.type_id
         WHERE :type_id IS NULL OR c.type_id = :type_id
         GROUP BY c.month, t.id
+        HAVING SUM(c.issues) != 0 OR SUM(c.quantity) != 0
         ORDER BY c.month DESC, value_cents DESC, t.code
         """,
         {"since": to_iso_date(since), "until": to_iso_date(until), "type_id": type_id},

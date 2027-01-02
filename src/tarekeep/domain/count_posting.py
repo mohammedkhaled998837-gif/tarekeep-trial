@@ -16,6 +16,8 @@ from datetime import date
 from tarekeep.clock import Clock, to_timestamp
 from tarekeep.domain import audit, movement_records, party_rates, pool_balances
 from tarekeep.domain.counts import (
+    CLOSED,
+    OPEN,
     POSTED,
     CountLine,
     CountSession,
@@ -286,12 +288,19 @@ def cancel(
     session_id: str,
     reason: str,
 ) -> CountSession:
-    """Keep a superseded count for review without posting its frozen variance."""
+    """Keep an outdated count for review, whether it was still open or already frozen."""
     require_capability(actor, Capability.POST_COUNT)
-    session = require_closed(connection, session_id)
+    session = find(connection, session_id)
+    if session.status not in (OPEN, CLOSED):
+        raise RuleViolation(
+            f"count {session.id} is {session.status}, so it cannot be cancelled",
+            code="count.not_cancellable",
+            session=session.id,
+            status=session.status,
+        )
     if actor.id == session.opened_by:
         raise RuleViolation(
-            "another actor must cancel the closed count",
+            f"another actor must cancel count {session.id}",
             code="count.segregation_of_duties",
         )
     if not reason.strip():

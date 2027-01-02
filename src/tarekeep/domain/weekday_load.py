@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from tarekeep.clock import to_iso_date
-from tarekeep.domain.movement_records import live_movement
+from tarekeep.domain.movement_records import came_back, live_movement
 
 WEEK = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -53,8 +53,8 @@ def weekday_load(
         SELECT CAST(strftime('%w', m.occurred_on) AS INTEGER) AS weekday,
                COALESCE(SUM(CASE WHEN m.kind = 'issue' THEN 1 ELSE 0 END), 0),
                COALESCE(SUM(CASE WHEN m.kind = 'issue' THEN m.quantity ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN m.kind = 'return' THEN 1 ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN m.kind = 'return' THEN m.quantity ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN {came_back("m", ":until")} THEN 1 ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN {came_back("m", ":until")} THEN m.quantity ELSE 0 END), 0)
         FROM movements AS m
         WHERE m.kind IN ('issue', 'return') AND {live_movement("m", ":until")}
           AND m.occurred_on >= :since AND m.occurred_on <= :until

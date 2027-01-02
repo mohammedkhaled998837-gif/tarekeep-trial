@@ -12,7 +12,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
-from tarekeep.clock import to_iso_date
+from tarekeep.domain.holding_queries import outstanding_as_of
 from tarekeep.domain.month_ends import month_ends
 
 
@@ -39,31 +39,12 @@ def value_trend(
     """What the stock out was worth at each of the last month ends."""
     points: list[ValuePoint] = []
     for end in month_ends(upto, months):
-        row = connection.execute(
-            """
-            SELECT COALESCE(SUM(remaining), 0), COALESCE(SUM(remaining * rate_cents), 0)
-            FROM (
-                SELECT h.quantity_issued
-                       - COALESCE((
-                           SELECT SUM(c.quantity)
-                           FROM holding_consumptions AS c
-                           JOIN movements AS m ON m.id = c.movement_id
-                           WHERE c.holding_id = h.id AND m.occurred_on <= :end
-                       ), 0) AS remaining,
-                       h.rate_cents
-                FROM deposit_holdings AS h
-                WHERE h.acquired_on <= :end
-                  AND (h.closed_on IS NULL OR h.closed_on > :end)
-            )
-            WHERE remaining > 0
-            """,
-            {"end": to_iso_date(end)},
-        ).fetchone()
+        out = outstanding_as_of(connection, on=end)
         points.append(
             ValuePoint(
                 on=end,
-                quantity=int(row[0] or 0),
-                value_cents=int(row[1] or 0),
+                quantity=sum(lot.quantity_outstanding for lot in out),
+                value_cents=sum(lot.value_cents() for lot in out),
             )
         )
     return tuple(points)

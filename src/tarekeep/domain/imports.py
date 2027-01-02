@@ -18,11 +18,12 @@ from tarekeep.clock import Clock, parse_iso_date
 from tarekeep.domain import counts, movements
 from tarekeep.domain.container_types import create_type
 from tarekeep.domain.containers import register
+from tarekeep.domain.movement_records import container_ids_for, live_movement
 from tarekeep.domain.parties import create_party
-from tarekeep.errors import InputError, TarekeepError
+from tarekeep.errors import InputError, RuleViolation, TarekeepError
 from tarekeep.money import parse_cents
 from tarekeep.spec.enums import PartyRole, Tracking, parse_choice
-from tarekeep.spec.models import Actor
+from tarekeep.spec.models import Actor, Movement
 
 PARTY_COLUMNS = ("code", "name")
 TYPE_COLUMNS = ("code", "name", "tracking", "deposit")
@@ -237,6 +238,7 @@ def movements_from_rows(
     *,
     actor: Actor,
     rows: Iterable[Mapping[str, str]],
+    allow_duplicate: bool = False,
 ) -> ImportOutcome:
     """Import the movement history from ``occurred_on,kind,type,quantity,party`` rows.
 
@@ -245,10 +247,19 @@ def movements_from_rows(
     real history rather than from today. Only the three kinds a spreadsheet
     records are accepted; a loss or a transfer is a decision someone made, not a
     line to copy.
+
+    A row that says what an earlier import or the desk already booked is refused, with or
+    without a docket, unless the run is told that it is a separate movement. Two equal rows
+    in one file are two visits.
     """
+    before = int(connection.execute("SELECT COALESCE(MAX(rowid), 0) FROM movements").fetchone()[0])
 
     def handler(_line: int, row: Mapping[str, str]) -> None:
-        _import_movement(connection, clock, actor=actor, row=row)
+        booked = _import_movement(
+            connection, clock, actor=actor, row=row, allow_duplicate=allow_duplicate
+        )
+        if not allow_duplicate:
+            _refuse_repeat(connection, booked, before=before)
 
     return _run_rows(connection, rows, handler)
 
@@ -259,7 +270,8 @@ def _import_movement(
     *,
     actor: Actor,
     row: Mapping[str, str],
-) -> None:
+    allow_duplicate: bool,
+) -> Movement:
     """Turn one row into the movement it describes."""
     kind = _value(row, "kind").strip().lower()
     if kind not in MOVEMENT_KINDS:
@@ -280,7 +292,7 @@ def _import_movement(
                 code="import.unexpected_party",
                 party=party,
             )
-        movements.intake(
+        return movements.intake(
             connection,
             clock,
             actor=actor,
@@ -289,7 +301,6 @@ def _import_movement(
             quantity=quantity or 0,
             reference=(row.get("reference") or None),
         )
-        return
     if not party:
         raise InputError(
             f"a {kind} needs the party it is with",
@@ -297,7 +308,7 @@ def _import_movement(
             kind=kind,
         )
     action = movements.issue if kind == "issue" else movements.give_back
-    action(
+    return action(
         connection,
         clock,
         actor=actor,
@@ -307,7 +318,39 @@ def _import_movement(
         serials=serials,
         quantity=quantity,
         reference=(row.get("reference") or None),
+        allow_duplicate=allow_duplicate,
     )
+
+
+def _refuse_repeat(connection: sqlite3.Connection, booked: Movement, *, before: int) -> None:
+    """Refuse a row that repeats a movement which stood before the file was opened."""
+    earlier = connection.execute(
+        f"""SELECT m.id FROM movements AS m
+            WHERE m.rowid <= ? AND m.kind = ? AND m.type_id = ? AND m.quantity = ?
+              AND m.occurred_on = ? AND m.from_party_id IS ? AND m.to_party_id IS ?
+              AND COALESCE(m.reference, '') = ? AND {live_movement("m")}
+            ORDER BY m.rowid""",
+        (
+            before,
+            booked.kind.value,
+            booked.type_id,
+            booked.quantity,
+            booked.occurred_on.isoformat(),
+            booked.from_party_id,
+            booked.to_party_id,
+            booked.reference or "",
+        ),
+    ).fetchall()
+    serials = container_ids_for(connection, booked.id)
+    for row in earlier:
+        if container_ids_for(connection, str(row["id"])) == serials:
+            raise RuleViolation(
+                f"this {booked.kind.value} of {booked.quantity} on "
+                f"{booked.occurred_on.isoformat()} is already booked as {row['id']}. "
+                "Use --allow-duplicate for a separate movement.",
+                code="movement.duplicate",
+                movement=str(row["id"]),
+            )
 
 
 COUNT_COLUMNS = ("type", "counted")
